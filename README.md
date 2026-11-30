@@ -16,16 +16,20 @@ StudySpace/
 ├── schema.sql           # 8-table BCNF schema (room, seat, student, user_session, slot,
 │                        # booking, booking_member, waitlist), CHECK constraints, dual
 │                        # partial unique indexes, 6 integrity triggers, and slot_demand view
-├── app.py               # Threaded HTTP JSON API, PBKDF2 + HttpOnly session cookies,
-│                        # live /api/floorplan, co-booker invitation workflow, and WAL transactions
-├── index.html           # Web UI: login/register, interactive time-slot Floor map with
-│                        # clickable Canvas seat picker, co-booker invitations, Canvas analytics charts,
-│                        # and role-based Facilities Staff admin panel
+├── app.py               # HTTP server entrypoint, auth & API router, static asset handler
+├── db.py                # SQLite WAL connection, PBKDF2 auth/sessions, filters, demo seeding
+├── booking_service.py   # Transactional booking, invitation confirm/decline, check-in, cancellation
+├── waitlist_service.py  # Quota checks, co-booker validation, FIFO promotion, pending auto-expiry
+├── admin_service.py     # Admin room creation, capacity-safe edits, maintenance toggle, demo reset
+├── queries.py           # Read-only queries for floorplan, availability, waitlist, analytics, admin
+├── index.html           # Web UI shell (login/register, floor map, activity, admin layout)
+├── static/              # Frontend styles & modules (styles.css, canvas.js, floorplan.js, views.js, admin.js, app.js)
 ├── verify_demo.py       # Automated test suite covering auth, per-seat concurrency, co-booker
-│                        # confirm/decline, granularity triggers, rollback, strict check-in, and RBAC
+│                        # confirm/decline, granularity triggers, rollback, admin edits & force cancel
 ├── benchmark.py         # Index performance benchmark on 401,500 synthetic slots
 ├── results.json         # Latest reproducible benchmark output & EXPLAIN QUERY PLAN traces
 ├── analytics.png        # Application live floor-map screenshot
+├── USER_GUIDE.md        # Complete feature walkthrough for students and facilities staff
 ├── AGENTS.md            # Project run commands, gotchas, and housekeeping rules
 └── README.md            # Project overview, structure, dependencies, and run instructions
 ```

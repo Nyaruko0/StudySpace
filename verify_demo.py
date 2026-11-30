@@ -12,6 +12,7 @@ import json
 import sqlite3
 
 import app
+from verify_admin import run_admin_tests
 
 
 class Client:
@@ -251,29 +252,19 @@ with TemporaryDirectory() as directory:
             with db:
                 assert app.mutate(db, "confirm_invite", next_row["id"], {"id": c12_id, "role": "student"}, clock=(tomorrow, 13))["activated"] is True
 
-        # 7. Floorplan returns per-seat states for quiet rooms and group states for group rooms
-        st, fp = winner.call(f"floorplan?day={tomorrow}&hour=9")
+        # 7. Floorplan per-seat states + multi-hour span_bookable check (hours=2)
+        st, fp = winner.call(f"floorplan?day={tomorrow}&hour=9&hours=2")
         assert st == 200
         cedar = next(r for r in fp["rooms"] if r["name"] == "Cedar")
         assert cedar["room_type"] == "quiet" and cedar["free_seats"] == 2
         assert [s["state"] for s in cedar["seat_states"]] == ["yours", "occupied", "available", "available"]
+        # Juniper is booked at 13:00 -> at 12:00 with hours=2, bookable=True (12:00 free) but span_bookable=False!
+        st, fp12 = c6.call(f"floorplan?day={tomorrow}&hour=12&hours=2")
+        jun12 = next(r for r in fp12["rooms"] if r["name"] == "Juniper")
+        assert st == 200 and jun12["bookable"] is True and jun12["span_bookable"] is False
 
-        # 8. Admin room creation + maintenance release + reset
-        assert admin.call(f"reserve/{s_q1_12}", "POST", {"seat_no": 1})[0] == 403
-        st, created = admin.call(
-            "admin/rooms", "POST",
-            {"name": "Pine", "zone": "Library / L3", "seats": 4, "room_type": "quiet"},
-        )
-        assert st == 201
-        with closing(app.connect()) as db:
-            pine_slot = db.execute(
-                "SELECT id FROM slot WHERE room_id = ? AND day = ? AND hour = 16",
-                (created["room_id"], tomorrow),
-            ).fetchone()["id"]
-        assert c6.call(f"reserve/{pine_slot}", "POST", {"seat_no": 2})[0] == 200
-        st, tog = admin.call(f"admin/rooms/{created['room_id']}/toggle", "POST")
-        assert st == 200 and tog["is_active"] == 0 and tog["released_bookings"] == 1
-        assert admin.call("admin/reset", "POST")[0] == 200
+        # 8. Admin room CRUD, capacity safeguards, force cancel, maintenance, and reset
+        run_admin_tests(admin, {"c3": c3, "c4": c4, "c5": c5, "c6": c6, "c8": c8}, s_q1_12, tomorrow)
 
         server.shutdown()
         worker.join()
