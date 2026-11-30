@@ -91,9 +91,12 @@ with TemporaryDirectory() as directory:
         assert anon.call("slots")[0] == 401
         assert anon.call("auth/login", "POST", raw_body=b"[]")[0] == 400
 
-        c1, c2, c3, c4, c5, c6, admin = [Client(base) for _ in range(7)]
-        for cli, sno in [(c1, "S2026001"), (c2, "S2026002"), (c3, "S2026003"),
-                         (c4, "S2026004"), (c5, "S2026005"), (c6, "S2026006")]:
+        c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, admin = [Client(base) for _ in range(11)]
+        for cli, sno in [
+            (c1, "S2026001"), (c2, "S2026002"), (c3, "S2026003"), (c4, "S2026004"),
+            (c5, "S2026005"), (c6, "S2026006"), (c7, "S2026007"), (c8, "S2026008"),
+            (c9, "S2026009"), (c10, "S2026010"),
+        ]:
             cli.login(sno, "study123")
         admin.login("ADMIN01", "admin123")
 
@@ -119,73 +122,77 @@ with TemporaryDirectory() as directory:
         st, err = winner.call(f"reserve/{s_q1_12}", "POST", {"seat_no": 1})
         assert st == 409 and "Daily limit" in err["error"]
 
-        # 3. Group room booking requires co-booker ID and enters pending -> co-booker confirms -> active
+        # 3. Group room booking requires total party >= half of seats (Juniper 6 seats -> min 3 = host + 2 peers)
         st, err = c3.call(f"reserve/{s_g2_09}", "POST", {})
-        assert st == 409 and "co-booker" in err["error"].lower()
+        assert st == 409 and "requires at least 3 members" in err["error"]
+        # Only 1 co-booker (2/6 < half) must be rejected
+        st, err = c3.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026004"]})
+        assert st == 409 and "requires at least 3 members" in err["error"]
         # Self as co-booker rejected
-        assert c3.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026003"]})[0] == 409
-        # Valid co-booker c4 (S2026004) creates pending reservation
-        st, grp = c3.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026004"]})
+        assert c3.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026003", "S2026004"]})[0] == 409
+        # 2 valid co-bookers (c4 + c5 => 3/6 members) create pending reservation
+        st, grp = c3.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026004", "S2026005"]})
         assert st == 200 and grp["status"] == "pending"
         grp_bid = grp["booking_ids"][0]
         # Another student cannot book same group room while pending
-        assert c5.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026006"]})[0] == 409
-        # c4 confirms invitation -> booking becomes active!
-        st, conf = c4.call(f"invitations/{grp_bid}/confirm", "POST")
-        assert st == 200 and conf["activated"] is True
+        assert c6.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026007", "S2026008"]})[0] == 409
+        # First co-booker confirms -> still pending (not yet all confirmed)
+        st, conf1 = c4.call(f"invitations/{grp_bid}/confirm", "POST")
+        assert st == 200 and conf1["activated"] is False
+        # Second co-booker confirms -> booking activates!
+        st, conf2 = c5.call(f"invitations/{grp_bid}/confirm", "POST")
+        assert st == 200 and conf2["activated"] is True
 
-        # 4. Group room decline releases room and promotes FIFO waiter
-        st, grp2 = c5.call(f"reserve/{s_g3_09}", "POST", {"co_bookers": ["S2026006"]})
+        # 4. Group room (Maple 8 seats -> min 4 = host + 3 peers) decline releases room and promotes FIFO waiter
+        st, grp2 = c6.call(f"reserve/{s_g3_09}", "POST", {"co_bookers": ["S2026007", "S2026008", "S2026009"]})
         assert st == 200 and grp2["status"] == "pending"
         grp2_bid = grp2["booking_ids"][0]
-        # Another student (no conflict at 09:00) registers and joins waitlist for Maple 09:00
-        c7 = Client(base)
-        assert c7.call("auth/register", "POST", {"student_no": "S2026007", "name": "Grace", "password": "password7"})[0] == 201
-        assert c7.call(f"waitlist/{s_g3_09}", "POST")[0] == 200
-        # c6 declines invitation -> Maple 09:00 cancels & promotes c7!
-        st, dec = c6.call(f"invitations/{grp2_bid}/decline", "POST")
-        assert st == 200 and dec["promoted_student_id"] is not None
-        assert any(r["status"] == "active" for r in c7.call("bookings")[1])
+        # c10 (no conflict at 09:00) joins waitlist for Maple 09:00
+        assert c10.call(f"waitlist/{s_g3_09}", "POST")[0] == 200
+        # c7 declines invitation -> Maple 09:00 cancels & promotes c10!
+        st, dec = c7.call(f"invitations/{grp2_bid}/decline", "POST")
+        assert st == 200 and dec["promoted_student_id"] == 10
+        assert any(r["status"] == "active" for r in c10.call("bookings")[1])
 
         # 5. Atomic rollback on injected promotion failure
-        c7_bid = next(r["id"] for r in c7.call("bookings")[1] if r["status"] == "active")
-        c8 = Client(base)
-        assert c8.call("auth/register", "POST", {"student_no": "S2026008", "name": "Henry", "password": "password8"})[0] == 201
-        assert c8.call(f"waitlist/{s_g3_09}", "POST")[0] == 200
+        c10_bid = next(r["id"] for r in c10.call("bookings")[1] if r["status"] == "active")
+        c11 = Client(base)
+        assert c11.call("auth/register", "POST", {"student_no": "S2026011", "name": "Kevin", "password": "password11"})[0] == 201
+        assert c11.call(f"waitlist/{s_g3_09}", "POST")[0] == 200
         with closing(app.connect()) as db:
             db.execute(
                 """CREATE TRIGGER force_failure BEFORE INSERT ON booking
-                   WHEN NEW.student_id = (SELECT id FROM student WHERE student_no = 'S2026008')
+                   WHEN NEW.student_id = (SELECT id FROM student WHERE student_no = 'S2026011')
                    BEGIN SELECT RAISE(ABORT, 'test fault'); END"""
             )
-            c7_id = db.execute("SELECT id FROM student WHERE student_no = 'S2026007'").fetchone()["id"]
             try:
                 with db:
-                    app.mutate(db, "cancel", c7_bid, {"id": c7_id, "role": "student", "student_no": "S2026007"})
+                    app.mutate(db, "cancel", c10_bid, {"id": 10, "role": "student", "student_no": "S2026010"})
             except sqlite3.IntegrityError:
                 pass
             else:
                 raise AssertionError("Expected injected failure rollback")
-            assert db.execute("SELECT status FROM booking WHERE id = ?", (c7_bid,)).fetchone()[0] == "active"
+            assert db.execute("SELECT status FROM booking WHERE id = ?", (c10_bid,)).fetchone()[0] == "active"
             db.execute("DROP TRIGGER force_failure")
 
-        # 6. Strict check-in / no-show time window + BEFORE UPDATE trigger check
+        # 6. Strict check-in / no-show time window
         assert admin.call(f"checkin/{grp_bid}", "POST")[0] == 409
         assert admin.call(f"no_show/{grp_bid}", "POST")[0] == 409
         with closing(app.connect()) as db:
             with db:
-                res = app.mutate(db, "checkin", grp_bid, {"id": 7, "role": "admin"}, clock=(tomorrow, 9))
+                res = app.mutate(db, "checkin", grp_bid, {"id": 11, "role": "admin"}, clock=(tomorrow, 9))
             assert res["changed"] == 1
 
-        # Group booking at 13:00 -> staff marks no-show at 13:00 -> promotes waiter
-        st, grp3 = c3.call(f"reserve/{s_g2_13}", "POST", {"co_bookers": ["S2026004"]})
+        # Group booking at 13:00 (Juniper 6 seats -> 3 members) -> staff marks no-show at 13:00 -> promotes waiter
+        st, grp3 = c3.call(f"reserve/{s_g2_13}", "POST", {"co_bookers": ["S2026004", "S2026005"]})
         g3_bid = grp3["booking_ids"][0]
         assert c4.call(f"invitations/{g3_bid}/confirm", "POST")[0] == 200
-        assert c5.call(f"waitlist/{s_g2_13}", "POST")[0] == 200
+        assert c5.call(f"invitations/{g3_bid}/confirm", "POST")[0] == 200
+        assert c6.call(f"waitlist/{s_g2_13}", "POST")[0] == 200
         with closing(app.connect()) as db:
             with db:
-                res = app.mutate(db, "no_show", g3_bid, {"id": 7, "role": "admin"}, clock=(tomorrow, 13))
-            assert res["changed"] == 1 and res["promoted_student_id"] == 5
+                res = app.mutate(db, "no_show", g3_bid, {"id": 11, "role": "admin"}, clock=(tomorrow, 13))
+            assert res["changed"] == 1 and res["promoted_student_id"] == 6
 
         # 7. Floorplan returns per-seat states for quiet rooms and group states for group rooms
         st, fp = winner.call(f"floorplan?day={tomorrow}&hour=9")

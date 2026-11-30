@@ -5,7 +5,7 @@
 StudySpace is a full-stack relational database application built on SQLite (WAL mode) and Python's standard library. It models two real-world campus scheduling granularities in one unified BCNF schema:
 
 - **Quiet Study Rooms (`quiet`) — Per-Seat Booking**: Students view an interactive time-slot floor map showing every individual desk (`Available` / `Occupied` / `Yours`), click any open desk directly on the HTML5 Canvas floor plan, and reserve 1–3 consecutive hours for that exact seat.
-- **Group Study Rooms (`group`) — Whole-Room Booking with Co-Booker Verification**: A host reserves the room by providing real co-booker student ID(s). The booking enters `pending` status until the invited peer signs in and clicks **Confirm** (or **Decline**, which automatically releases the room and promotes the next FIFO waitlist student).
+- **Group Study Rooms (`group`) — Whole-Room Booking with Half-Capacity Co-Booker Verification**: A host must invite enough real co-booker student IDs so the total party reaches at least half of room capacity (`ceil(seats / 2)` — e.g., 3/6 for Juniper, 4/8 for Maple, 6/12 for Willow, 8/16 for Oak). The booking stays `pending` until all invited peers sign in and click **Confirm** (or **Decline**, which automatically releases the room and promotes the next FIFO waitlist student).
 
 ---
 
@@ -57,7 +57,7 @@ StudySpace/
 
    | Role | ID | Password | Capabilities |
    |---|---|---|---|
-   | Student | `S2026001` – `S2026006` | `study123` | Inspect live time-slot floor map, click individual quiet-room seats to book, request group rooms with co-booker IDs, confirm/decline group invitations, join/withdraw waitlists, view analytics |
+   | Student | `S2026001` – `S2026010` | `study123` | Inspect live time-slot floor map, click individual quiet-room seats to book, request group rooms with half-capacity co-booker IDs, confirm/decline group invitations, join/withdraw waitlists, view analytics |
    | Facilities Staff (Admin) | `ADMIN01` | `admin123` | Add quiet/group rooms, toggle maintenance (auto-cancels future bookings), verify live check-in / mark no-show during scheduled hour, reset demo data |
 
 ---

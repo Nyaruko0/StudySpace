@@ -210,18 +210,19 @@ def seed_demo_activity(db, clock=None):
                 "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, 2, 'active')",
                 (sl_g,),
             )
-            db.execute(
-                "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, 3, 'confirmed')",
-                (cur.lastrowid,),
-            )
+            # Juniper (6 seats -> min 3 members: host 2 + confirmed 3, 7)
+            for mid in (3, 7):
+                db.execute(
+                    "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')",
+                    (cur.lastrowid, mid),
+                )
             db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 4)", (sl_g,))
             db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 5)", (sl_g,))
 
     # Tomorrow 10:00 showcase:
     # - Cedar (quiet 4 seats): Seat 1 = Alice (green), Seat 2 = Chloe (red), Seats 3 & 4 = open (white)
     # - Aspen (quiet 6 seats): Seat 1 = David (red), Seat 4 = Emma (red), Seats 2,3,5,6 = open (white)
-    # - Juniper (group 6 seats): Confirmed group booking by Ben + Chloe (red), with 2 waiters
-    # - Maple (group 8 seats): Pending group booking by Frank inviting Alice (amber -> Alice can Confirm/Decline!)
+    # - Juniper (group 6 seats -> min 3): Confirmed group booking by Ben + Chloe + Grace (red), with 2 waiters
     for rid, sno, sid in [(1, 1, 1), (1, 2, 3), (5, 1, 4), (5, 4, 5)]:
         sl = slot_id(rid, tomorrow, 10)
         se = seat_id(rid, sno)
@@ -237,38 +238,43 @@ def seed_demo_activity(db, clock=None):
             "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, 2, 'active')",
             (sl_jun,),
         )
-        db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, 3, 'confirmed')", (cur.lastrowid,))
+        for mid in (3, 7):
+            db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')", (cur.lastrowid, mid))
         db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 4)", (sl_jun,))
         db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 5)", (sl_jun,))
 
+    # Tomorrow 11:00 Maple (8 seats -> min 4 members):
+    # Frank (host) + Grace & Henry (already confirmed) + Alice (invited -> 1 click completes 4/8!)
     sl_map_11 = slot_id(3, tomorrow, 11)
     if sl_map_11:
         cur = db.execute(
             "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, 6, 'pending')",
             (sl_map_11,),
         )
-        # Invite Alice (student 1) at 11:00 so she can cleanly Confirm without colliding with Cedar 10:00
+        for mid in (7, 8):
+            db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')", (cur.lastrowid, mid))
         db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, 1, 'invited')", (cur.lastrowid,))
 
-    # Additional afternoon / day+2 confirmed group & quiet bookings
+    # Additional afternoon / day+2 confirmed group bookings satisfying >= half capacity
     extra_group = [
-        (3, tomorrow, 14, 3, 2),
-        (3, tomorrow, 15, 3, 2),
-        (4, tomorrow, 14, 4, 5),
-        (6, day2, 14, 6, 1),
-        (8, day2, 15, 2, 3),
+        (3, tomorrow, 14, 3, (2, 7, 8)),            # Maple 8 seats -> 4 members
+        (3, tomorrow, 15, 3, (2, 7, 8)),            # Maple 8 seats -> 4 members
+        (4, tomorrow, 14, 4, (5, 6, 9, 10, 1)),     # Willow 12 seats -> 6 members
+        (6, day2, 14, 6, (1, 7, 8)),                # Birch 8 seats -> 4 members
+        (8, day2, 15, 2, (3, 4, 5, 6, 7, 8, 9)),    # Oak 16 seats -> 8 members
     ]
-    for rid, d, hr, host_id, mate_id in extra_group:
+    for rid, d, hr, host_id, mates in extra_group:
         sl = slot_id(rid, d, hr)
         if sl:
             cur = db.execute(
                 "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, ?, 'active')",
                 (sl, host_id),
             )
-            db.execute(
-                "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')",
-                (cur.lastrowid, mate_id),
-            )
+            for mate_id in mates:
+                db.execute(
+                    "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')",
+                    (cur.lastrowid, mate_id),
+                )
     sl_w1 = slot_id(3, tomorrow, 14)
     sl_w2 = slot_id(4, tomorrow, 14)
     if sl_w1:
@@ -307,7 +313,11 @@ def initialize(seed_activity=True):
                     (4, "S2026004", "David Ho", student_pw, "student"),
                     (5, "S2026005", "Emma Lau", student_pw, "student"),
                     (6, "S2026006", "Frank Ng", student_pw, "student"),
-                    (7, "ADMIN01", "Facilities Staff", admin_pw, "admin"),
+                    (7, "S2026007", "Grace Tse", student_pw, "student"),
+                    (8, "S2026008", "Henry Mak", student_pw, "student"),
+                    (9, "S2026009", "Iris Yip", student_pw, "student"),
+                    (10, "S2026010", "Jason Leung", student_pw, "student"),
+                    (11, "ADMIN01", "Facilities Staff", admin_pw, "admin"),
                 ],
             )
         ensure_horizon(db)
@@ -568,7 +578,7 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
         return {"changed": 1, "promoted_student_id": promoted}
 
     slot_row = db.execute(
-        "SELECT s.id, s.room_id, s.day, s.hour, r.is_active, r.room_type, r.seats "
+        "SELECT s.id, s.room_id, s.day, s.hour, r.is_active, r.room_type, r.seats, r.name "
         "FROM slot s JOIN room r ON r.id = s.room_id WHERE s.id = ?",
         (item,),
     ).fetchone()
@@ -635,17 +645,22 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
                 )
             return {"changed": hours, "seat_no": chosen_seat_no, "status": "active"}
 
-        # Group room reservation: requires at least 1 valid co-booker student ID for two-way verification
+        # Group room reservation: requires total party >= half of room capacity (ceil(seats/2), min 2)
+        min_party = max(2, (slot_row["seats"] + 1) // 2)
+        required_mates = min_party - 1
         raw_mates = co_bookers or []
         clean_nos = []
         for code in raw_mates:
             norm = str(code).strip().upper()
             if norm and norm not in clean_nos:
                 clean_nos.append(norm)
-        if not clean_nos:
-            raise ValueError("Group rooms require at least one co-booker student ID (e.g. S2026002).")
         if actor["student_no"].upper() in clean_nos:
-            raise ValueError("Co-booker must be another student, not yourself.")
+            raise ValueError("Co-bookers must be other students, not yourself.")
+        if len(clean_nos) < required_mates:
+            raise ValueError(
+                f"{slot_row['name']} ({slot_row['seats']} seats) requires at least {min_party} members "
+                f"({required_mates} co-booker student IDs)."
+            )
 
         mate_ids = []
         for code in clean_nos:
@@ -933,6 +948,7 @@ class Handler(BaseHTTPRequestHandler):
                                 state = "available"
                             item["state"] = state
                             item["seat_states"] = []
+                            item["min_party"] = max(2, (item["seats"] + 1) // 2)
                             confirmed_mates = sum(1 for m in members if m["status"] == "confirmed")
                             active_mates = sum(1 for m in members if m["status"] in ("invited", "confirmed"))
                             item["party_size"] = (
