@@ -842,9 +842,10 @@ function drawRoomPlan(room) {
 
   const stateLabel = {
     available: 'Available',
-    occupied: 'Occupied' + (room.waiting ? ' · ' + room.waiting + ' waiting' : ''),
+    occupied: (room.booking_status === 'checked_in' ? 'Checked in' : 'Occupied')
+      + (room.waiting ? ' · ' + room.waiting + ' waiting' : ''),
     queued: 'Occupied · You are queued',
-    yours: 'Reserved by you',
+    yours: room.booking_status === 'checked_in' ? 'Your booking (checked in)' : 'Reserved by you',
     maintenance: 'Under maintenance',
     past: 'Slot ended'
   }[room.state || 'available'];
@@ -914,6 +915,16 @@ function renderFloorplan(container, data) {
     <span class="legend-item"><span class="swatch maint"></span>Maintenance / ended</span>
   `;
   container.append(legend);
+
+  if (!data.rooms.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = 'No rooms match these filters.';
+    container.append(p);
+    selectedRoom = null;
+    drawRoomPlan(null);
+    return;
+  }
 
   // Keep selected room synced with current hour's latest state
   if (selectedRoom) {
@@ -1200,8 +1211,16 @@ function renderList(container, rows, mode) {
     return;
   }
 
+  const toPreviewRoom = row => {
+    if (mode === 'slots') {
+      return { ...row, slot_id: row.id, state: 'available', bookable: true };
+    }
+    const st = row.action === 'held' ? 'yours' : row.action === 'queued' ? 'queued' : 'occupied';
+    return { ...row, slot_id: row.id, state: st, can_join: row.action === 'join' };
+  };
+
   if (!selectedRoom && rows.length) {
-    selectedRoom = rows[0];
+    selectedRoom = toPreviewRoom(rows[0]);
     drawRoomPlan(selectedRoom);
   }
 
@@ -1223,8 +1242,8 @@ function renderList(container, rows, mode) {
     previewBtn.type = 'button';
     previewBtn.textContent = 'Plan';
     previewBtn.onclick = () => {
-      selectedRoom = row;
-      drawRoomPlan(row);
+      selectedRoom = toPreviewRoom(row);
+      drawRoomPlan(selectedRoom);
     };
     actions.append(previewBtn);
 
@@ -1372,7 +1391,10 @@ function renderAdmin(container, data) {
     const planBtn = document.createElement('button');
     planBtn.type = 'button';
     planBtn.textContent = 'Plan';
-    planBtn.onclick = () => { selectedRoom = r; drawRoomPlan(r); };
+    planBtn.onclick = () => {
+      selectedRoom = { ...r, state: r.is_active ? 'available' : 'maintenance' };
+      drawRoomPlan(selectedRoom);
+    };
     actions.append(planBtn);
     actions.append(makeButton(r.is_active ? 'Disable' : 'Enable', false, async () => {
       const res = await api('/api/admin/rooms/' + r.id + '/toggle', 'POST');
@@ -1446,10 +1468,18 @@ async function refresh() {
   });
 
   try {
+    const fpParams = new URLSearchParams({
+      day: dayEl.value,
+      hour: String(selectedHour),
+      seats: seatsEl.value,
+      room_type: typeEl.value,
+      whiteboard: wbEl.checked ? '1' : '0',
+      display: dispEl.checked ? '1' : '0'
+    });
     const endpoint = view === 'admin'
       ? '/api/admin/overview'
       : view === 'floorplan'
-        ? '/api/floorplan?day=' + encodeURIComponent(dayEl.value) + '&hour=' + selectedHour
+        ? '/api/floorplan?' + fpParams
         : '/api/' + view + '?' + params;
     const [mainData, history] = await Promise.all([
       api(endpoint),
@@ -1566,7 +1596,18 @@ document.querySelector('nav').onclick = e => {
   refresh();
 };
 
-for (const el of [dayEl, seatsEl, hoursEl, typeEl, wbEl, dispEl]) {
+dayEl.onchange = () => {
+  if (dayEl.value === todayIso) {
+    const nowH = new Date().getHours();
+    if (selectedHour <= nowH) {
+      selectedHour = Math.min(19, Math.max(9, nowH + 1));
+    }
+  }
+  setStatus('');
+  refresh();
+};
+
+for (const el of [seatsEl, hoursEl, typeEl, wbEl, dispEl]) {
   el.onchange = () => {
     setStatus('');
     refresh();

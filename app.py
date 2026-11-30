@@ -541,8 +541,12 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == "/api/floorplan":
                     day = date.fromisoformat(params.get("day", [today_str])[0])
                     hour = int(params.get("hour", ["10"])[0])
-                    if not 9 <= hour <= 19:
-                        raise ValueError("Hour must be between 9 and 19.")
+                    seats = int(params.get("seats", ["1"])[0])
+                    room_type = params.get("room_type", ["all"])[0]
+                    whiteboard = int(params.get("whiteboard", ["0"])[0])
+                    display = int(params.get("display", ["0"])[0])
+                    if not 9 <= hour <= 19 or seats < 1 or room_type not in {"all", "quiet", "group"}:
+                        raise ValueError("Invalid floorplan parameters.")
                     day_iso = day.isoformat()
                     is_past = day_iso < today_str or (day_iso == today_str and hour <= current_hour)
                     rooms = db.execute(
@@ -558,9 +562,13 @@ class Handler(BaseHTTPRequestHandler):
                         LEFT JOIN slot s ON s.room_id = r.id AND s.day = ? AND s.hour = ?
                         LEFT JOIN booking b ON b.slot_id = s.id AND b.status IN ('active', 'checked_in')
                         LEFT JOIN waitlist w ON w.slot_id = s.id AND w.student_id = ? AND w.status = 'waiting'
+                        WHERE r.seats >= ?
+                          AND (? = 'all' OR r.room_type = ?)
+                          AND (? = 0 OR r.has_whiteboard = 1)
+                          AND (? = 0 OR r.has_display = 1)
                         ORDER BY r.zone, r.name
                         """,
-                        (day_iso, hour, actor["id"]),
+                        (day_iso, hour, actor["id"], seats, room_type, room_type, whiteboard, display),
                     ).fetchall()
                     room_list = []
                     for r in rooms:
@@ -581,7 +589,6 @@ class Handler(BaseHTTPRequestHandler):
                             state == "yours" and item["booking_status"] == "active" and (not is_past)
                         )
                         item["can_join"] = (state == "occupied") and (not is_past)
-                        # Do not expose holder_id to students
                         item.pop("holder_id", None)
                         room_list.append(item)
 
@@ -591,13 +598,18 @@ class Handler(BaseHTTPRequestHandler):
                                count(*) AS total,
                                sum(CASE WHEN b.id IS NOT NULL THEN 1 ELSE 0 END) AS occupied
                         FROM slot s
-                        JOIN room r ON r.id = s.room_id AND r.is_active = 1
+                        JOIN room r ON r.id = s.room_id
                         LEFT JOIN booking b ON b.slot_id = s.id AND b.status IN ('active', 'checked_in')
                         WHERE s.day = ?
+                          AND r.is_active = 1
+                          AND r.seats >= ?
+                          AND (? = 'all' OR r.room_type = ?)
+                          AND (? = 0 OR r.has_whiteboard = 1)
+                          AND (? = 0 OR r.has_display = 1)
                         GROUP BY s.hour
                         ORDER BY s.hour
                         """,
-                        (day_iso,),
+                        (day_iso, seats, room_type, room_type, whiteboard, display),
                     ).fetchall()
                     return self.respond(
                         200,

@@ -227,6 +227,9 @@ with TemporaryDirectory() as directory:
         assert st == 200 and len(fp["rooms"]) == 9 and len(fp["hourly"]) == 11
         fp_by_name = {r["name"]: r["state"] for r in fp["rooms"]}
         assert fp_by_name["Cedar"] == "occupied" and fp_by_name["Pine"] == "maintenance"
+        # Floorplan respects whiteboard & seat filters
+        st, fp_wb = c1.call(f"floorplan?day={tomorrow}&hour=9&whiteboard=1&seats=8")
+        assert st == 200 and all(r["has_whiteboard"] == 1 and r["seats"] >= 8 for r in fp_wb["rooms"])
 
         assert admin.call("admin/reset", "POST")[0] == 200
         assert c1.call("auth/logout", "POST")[0] == 200
