@@ -101,6 +101,90 @@ def now_clock():
     return current.date().isoformat(), current.hour
 
 
+def min_group_party(seats: int) -> int:
+    """Group rooms require a total party of at least half capacity (minimum 2)."""
+    return max(2, (int(seats) + 1) // 2)
+
+
+def _slot_is_past(day_str: str, hour: int, today_str: str, current_hour: int) -> bool:
+    return day_str < today_str or (day_str == today_str and hour <= current_hour)
+
+
+def _auth_payload(user, today_str: str, current_hour: int):
+    return {
+        "user": user,
+        "server_day": today_str,
+        "server_hour": current_hour,
+        "daily_quota": DAILY_QUOTA,
+    }
+
+
+def parse_room_filters(params, today_str: str, with_hour: bool = False):
+    """Parse and validate common room filter query parameters."""
+    day = date.fromisoformat(params.get("day", [today_str])[0])
+    seats = int(params.get("seats", ["1"])[0])
+    hours = int(params.get("hours", ["1"])[0])
+    room_type = params.get("room_type", ["all"])[0]
+    whiteboard = int(params.get("whiteboard", ["0"])[0])
+    display = int(params.get("display", ["0"])[0])
+    hour = int(params.get("hour", ["10"])[0]) if with_hour else None
+    if (
+        seats < 1
+        or not 1 <= hours <= MAX_BATCH_HOURS
+        or room_type not in {"all", "quiet", "group"}
+        or (with_hour and not 9 <= hour <= 19)
+    ):
+        raise ValueError("Invalid filter parameters.")
+    return day, seats, hours, room_type, whiteboard, display, hour
+
+
+def expire_stale_pending(db, clock=None, in_tx: bool = False) -> int:
+    """Cancel unconfirmed pending group bookings once their slot has ended or started (>15m unconfirmed)."""
+    today_str, current_hour = now_clock() if clock is None else clock
+    stale = db.execute(
+        """
+        SELECT b.id, b.slot_id, b.seat_id, s.day, s.hour
+        FROM booking b
+        JOIN slot s ON s.id = b.slot_id
+        WHERE b.status = 'pending'
+          AND (
+            s.day < ?
+            OR (s.day = ? AND s.hour < ?)
+            OR (s.day = ? AND s.hour = ? AND b.created_at <= datetime('now', '-15 minutes'))
+          )
+        """,
+        (today_str, today_str, current_hour, today_str, current_hour),
+    ).fetchall()
+    if not stale:
+        return 0
+
+    def _apply():
+        expired = 0
+        for row in stale:
+            changed = db.execute(
+                "UPDATE booking SET status = 'cancelled', closed_at = datetime('now') "
+                "WHERE id = ? AND status = 'pending'",
+                (row["id"],),
+            ).rowcount
+            if changed:
+                expired += 1
+                if row["day"] == today_str and row["hour"] == current_hour:
+                    _promote_next_waiter(
+                        db,
+                        row["slot_id"],
+                        seat_id=row["seat_id"],
+                        allow_current_hour=True,
+                        clock=(today_str, current_hour),
+                    )
+        return expired
+
+    if in_tx:
+        return _apply()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        return _apply()
+
+
 def hash_password(password: str, salt: str | None = None) -> str:
     salt_hex = secrets.token_hex(16) if salt is None else salt
     digest = hashlib.pbkdf2_hmac(
@@ -368,9 +452,7 @@ def authenticate_token(db, token: str | None):
 def _slot_is_bookable(slot_row, today_str, current_hour):
     if slot_row is None or slot_row["is_active"] != 1:
         return False
-    return slot_row["day"] > today_str or (
-        slot_row["day"] == today_str and slot_row["hour"] > current_hour
-    )
+    return not _slot_is_past(slot_row["day"], slot_row["hour"], today_str, current_hour)
 
 
 def _slot_is_in_progress(slot_row, today_str, current_hour):
@@ -400,7 +482,7 @@ def _student_daily_used(db, sid: int, day_str: str) -> int:
 
 def _validate_co_bookers(db, host_student_no: str, room_name: str, room_seats: int, target_slots, raw_mates):
     """Validate half-capacity co-booker list and return list of peer student IDs."""
-    min_party = max(2, (room_seats + 1) // 2)
+    min_party = min_group_party(room_seats)
     required_mates = min_party - 1
     clean_nos = []
     for code in (raw_mates or []):
@@ -528,6 +610,7 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
     today_str, current_hour = now_clock() if clock is None else clock
     student_id = actor["id"]
     db.execute("BEGIN IMMEDIATE")
+    expire_stale_pending(db, clock=(today_str, current_hour), in_tx=True)
 
     if action == "withdraw":
         changed = db.execute(
@@ -554,7 +637,10 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
         ).fetchone()
         if row is None:
             return {"changed": 0}
-        if not _slot_is_bookable(row, today_str, current_hour):
+        if not (
+            _slot_is_bookable(row, today_str, current_hour)
+            or (row["is_active"] == 1 and _slot_is_in_progress(row, today_str, current_hour))
+        ):
             raise ValueError("This reservation can no longer be confirmed.")
         if _has_student_overlap(db, student_id, row["day"], row["hour"]):
             raise ValueError("You already have another reservation at this date and hour.")
@@ -569,7 +655,7 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
             "SELECT count(*) FROM booking_member WHERE booking_id = ? AND status = 'confirmed'",
             (item,),
         ).fetchone()[0]
-        min_party = max(2, (row["seats"] + 1) // 2)
+        min_party = min_group_party(row["seats"])
         activated = False
         if row["booking_status"] == "pending" and (1 + confirmed_peers) >= min_party:
             db.execute("UPDATE booking SET status = 'active' WHERE id = ?", (item,))
@@ -603,7 +689,7 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
             "SELECT count(*) FROM booking_member WHERE booking_id = ? AND status IN ('invited', 'confirmed')",
             (item,),
         ).fetchone()[0]
-        min_party = max(2, (row["seats"] + 1) // 2)
+        min_party = min_group_party(row["seats"])
         promoted = None
         cancelled = False
         if row["booking_status"] == "pending" and (1 + possible_peers) < min_party:
@@ -646,7 +732,7 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
         ).fetchone()
         if row is None:
             return {"changed": 0}
-        if row["day"] < today_str or (row["day"] == today_str and row["hour"] <= current_hour):
+        if _slot_is_past(row["day"], row["hour"], today_str, current_hour):
             raise ValueError("Cannot cancel a slot that has already started.")
         db.execute(
             "UPDATE booking SET status = 'cancelled', closed_at = datetime('now') WHERE id = ?",
@@ -886,22 +972,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(401, {"error": "Please sign in to continue."})
 
                 if url.path == "/api/auth/me":
-                    return self.respond(
-                        200,
-                        {"user": actor, "server_day": today_str, "server_hour": current_hour},
-                    )
+                    return self.respond(200, _auth_payload(actor, today_str, current_hour))
+
+                expire_stale_pending(db, clock=(today_str, current_hour))
 
                 if url.path == "/api/floorplan":
-                    day = date.fromisoformat(params.get("day", [today_str])[0])
-                    hour = int(params.get("hour", ["10"])[0])
-                    seats = int(params.get("seats", ["1"])[0])
-                    room_type = params.get("room_type", ["all"])[0]
-                    whiteboard = int(params.get("whiteboard", ["0"])[0])
-                    display = int(params.get("display", ["0"])[0])
-                    if not 9 <= hour <= 19 or seats < 1 or room_type not in {"all", "quiet", "group"}:
-                        raise ValueError("Invalid floorplan parameters.")
+                    day, seats, _, room_type, whiteboard, display, hour = parse_room_filters(
+                        params, today_str, with_hour=True
+                    )
                     day_iso = day.isoformat()
-                    is_past = day_iso < today_str or (day_iso == today_str and hour <= current_hour)
+                    is_past = _slot_is_past(day_iso, hour, today_str, current_hour)
 
                     rooms = db.execute(
                         """
@@ -1028,7 +1108,7 @@ class Handler(BaseHTTPRequestHandler):
                                 state = "available"
                             item["state"] = state
                             item["seat_states"] = []
-                            item["min_party"] = max(2, (item["seats"] + 1) // 2)
+                            item["min_party"] = min_group_party(item["seats"])
                             confirmed_mates = sum(1 for m in members if m["status"] == "confirmed")
                             # Only count confirmed members (host + confirmed peers) on chairs
                             item["party_size"] = (1 + confirmed_mates) if bk else 0
@@ -1082,14 +1162,9 @@ class Handler(BaseHTTPRequestHandler):
                     )
 
                 if url.path in {"/api/slots", "/api/occupied", "/api/analytics"}:
-                    day = date.fromisoformat(params.get("day", [today_str])[0])
-                    seats = int(params.get("seats", ["1"])[0])
-                    hours = int(params.get("hours", ["1"])[0])
-                    room_type = params.get("room_type", ["all"])[0]
-                    whiteboard = int(params.get("whiteboard", ["0"])[0])
-                    display = int(params.get("display", ["0"])[0])
-                    if seats < 1 or not 1 <= hours <= MAX_BATCH_HOURS or room_type not in {"all", "quiet", "group"}:
-                        raise ValueError("Invalid filter parameters.")
+                    day, seats, hours, room_type, whiteboard, display, _ = parse_room_filters(
+                        params, today_str
+                    )
 
                     if url.path == "/api/slots":
                         rows = db.execute(
@@ -1104,7 +1179,13 @@ class Handler(BaseHTTPRequestHandler):
                                 hours, hours,
                             ),
                         ).fetchall()
-                        return self.respond(200, [dict(r) for r in rows])
+                        payload = []
+                        for r in rows:
+                            entry = dict(r)
+                            if entry["room_type"] == "group":
+                                entry["min_party"] = min_group_party(entry["seats"])
+                            payload.append(entry)
+                        return self.respond(200, payload)
 
                     if url.path == "/api/occupied":
                         # Only show completely full slots eligible for waitlisting
@@ -1115,8 +1196,15 @@ class Handler(BaseHTTPRequestHandler):
                                    CASE
                                      WHEN EXISTS (
                                        SELECT 1 FROM booking b
-                                       WHERE b.slot_id = d.id AND b.student_id = ?
+                                       WHERE b.slot_id = d.id
                                          AND b.status IN ('pending', 'active', 'checked_in')
+                                         AND (
+                                           b.student_id = ?
+                                           OR EXISTS (
+                                             SELECT 1 FROM booking_member bm
+                                             WHERE bm.booking_id = b.id AND bm.student_id = ? AND bm.status = 'confirmed'
+                                           )
+                                         )
                                      ) THEN 'held'
                                      WHEN w.id IS NOT NULL THEN 'queued'
                                      ELSE 'join' END AS action
@@ -1135,14 +1223,20 @@ class Handler(BaseHTTPRequestHandler):
                             ORDER BY d.hour, r.name
                             """,
                             (
-                                actor["id"], actor["id"],
+                                actor["id"], actor["id"], actor["id"],
                                 day.isoformat(), seats,
                                 room_type, room_type,
                                 whiteboard, display,
                                 today_str, current_hour,
                             ),
                         ).fetchall()
-                        return self.respond(200, [dict(r) for r in rows])
+                        payload = []
+                        for r in rows:
+                            entry = dict(r)
+                            if entry["room_type"] == "group":
+                                entry["min_party"] = min_group_party(entry["seats"])
+                            payload.append(entry)
+                        return self.respond(200, payload)
 
                     # /api/analytics: room summary + peak hour distribution
                     until = day + timedelta(days=7)
@@ -1299,8 +1393,13 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute("BEGIN IMMEDIATE")
                     token = create_session(db, row["id"])
                     user = {k: row[k] for k in ("id", "student_no", "name", "role")}
+                    today_str, current_hour = now_clock()
                     cookie = f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL_HOURS * 3600}"
-                    return self.respond(200, {"ok": True, "user": user}, [("Set-Cookie", cookie)])
+                    return self.respond(
+                        200,
+                        {"ok": True, **_auth_payload(user, today_str, current_hour)},
+                        [("Set-Cookie", cookie)],
+                    )
 
                 if parts == ["api", "auth", "register"]:
                     body = self.read_json_object()
@@ -1319,8 +1418,13 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     token = create_session(db, cur.lastrowid)
                     user = {"id": cur.lastrowid, "student_no": student_no, "name": name, "role": "student"}
+                    today_str, current_hour = now_clock()
                     cookie = f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL_HOURS * 3600}"
-                    return self.respond(201, {"ok": True, "user": user}, [("Set-Cookie", cookie)])
+                    return self.respond(
+                        201,
+                        {"ok": True, **_auth_payload(user, today_str, current_hour)},
+                        [("Set-Cookie", cookie)],
+                    )
 
                 if parts == ["api", "auth", "logout"]:
                     token = self.session_token()

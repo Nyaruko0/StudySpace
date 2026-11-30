@@ -5,7 +5,7 @@
 StudySpace is a full-stack relational database application built on SQLite (WAL mode) and Python's standard library. It models two real-world campus scheduling granularities in one unified BCNF schema:
 
 - **Quiet Study Rooms (`quiet`) — Per-Seat Booking**: Students view an interactive time-slot floor map showing every individual desk (`Available` / `Occupied` / `Yours`), click any open desk directly on the HTML5 Canvas floor plan, and reserve 1–3 consecutive hours for that exact seat.
-- **Group Study Rooms (`group`) — Whole-Room Booking with Half-Capacity Co-Booker Verification**: A host must invite enough real co-booker student IDs so the total party reaches at least half of room capacity (`ceil(seats / 2)` — e.g., 3/6 for Juniper, 4/8 for Maple, 6/12 for Willow, 8/16 for Oak). The booking stays `pending` until all invited peers sign in and click **Confirm** (or **Decline**, which automatically releases the room and promotes the next FIFO waitlist student).
+- **Group Study Rooms (`group`) — Whole-Room Booking with Half-Capacity Co-Booker Verification**: A host must invite enough real co-booker student IDs so the total party reaches at least half of room capacity (`ceil(seats / 2)` — e.g., 3/6 for Juniper, 4/8 for Maple, 6/12 for Willow, 8/16 for Oak). The booking stays `pending` until enough invited peers sign in and click **Confirm** to reach half capacity (or until a **Decline** or start-time timeout makes half capacity unreachable, automatically releasing the room and promoting the next FIFO waitlist student).
 
 ---
 
@@ -15,7 +15,7 @@ StudySpace is a full-stack relational database application built on SQLite (WAL 
 StudySpace/
 ├── schema.sql           # 8-table BCNF schema (room, seat, student, user_session, slot,
 │                        # booking, booking_member, waitlist), CHECK constraints, dual
-│                        # partial unique indexes, 5 integrity triggers, and slot_demand view
+│                        # partial unique indexes, 6 integrity triggers, and slot_demand view
 ├── app.py               # Threaded HTTP JSON API, PBKDF2 + HttpOnly session cookies,
 │                        # live /api/floorplan, co-booker invitation workflow, and WAL transactions
 ├── index.html           # Web UI: login/register, interactive time-slot Floor map with
@@ -51,7 +51,7 @@ StudySpace/
    *(Optional custom port: `python app.py --port 8080`)*
 
 2. **Open `http://127.0.0.1:8000`** in a browser.
-   - On first launch, `app.py` automatically creates `studyspace.sqlite3`, applies `schema.sql`, seeds 8 rooms (3 quiet per-seat rooms + 5 group rooms), 6 student accounts, 1 staff account, 14 days of hourly slots, and baseline demo reservations (including mixed red/green/white seats in `Cedar`, a pending group invitation for Alice in `Maple`, and live in-progress bookings during 09:00–19:59).
+   - On first launch, `app.py` automatically creates `studyspace.sqlite3`, applies `schema.sql`, seeds 8 rooms (3 quiet per-seat rooms + 5 group rooms), 10 student accounts, 1 staff account, 14 days of hourly slots, and baseline demo reservations (including mixed red/green/white seats in `Cedar`, a pending group invitation for Alice in `Maple`, and live in-progress bookings during 09:00–19:59).
 
 3. **Sign in** (or click **Register** to create a new student account):
 

@@ -586,14 +586,18 @@
   }
 </style>
 
+<svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+  <symbol id="brand-mark" viewBox="0 0 32 32">
+    <rect width="32" height="32" rx="7" fill="#171717"/>
+    <path d="M7 9.5h11v4.5H11.5v2H25v6.5H14V18h6.5v-2H7z" fill="#ffffff"/>
+    <rect x="21" y="9.5" width="4" height="4" rx="1" fill="#ffffff"/>
+  </symbol>
+</svg>
+
 <header id="appHeader" class="hidden">
   <div class="bar">
     <h1 class="brand">
-      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="7" fill="#171717"/>
-        <path d="M7 9.5h11v4.5H11.5v2H25v6.5H14V18h6.5v-2H7z" fill="#ffffff"/>
-        <rect x="21" y="9.5" width="4" height="4" rx="1" fill="#ffffff"/>
-      </svg>
+      <svg class="brand-mark" aria-hidden="true"><use href="#brand-mark"/></svg>
       <span>StudySpace</span>
     </h1>
     <div id="userBar" class="user-bar">
@@ -610,11 +614,7 @@
       <div class="auth-visual">
         <div>
           <div class="brand">
-            <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-              <rect width="32" height="32" rx="7" fill="#171717"/>
-              <path d="M7 9.5h11v4.5H11.5v2H25v6.5H14V18h6.5v-2H7z" fill="#ffffff"/>
-              <rect x="21" y="9.5" width="4" height="4" rx="1" fill="#ffffff"/>
-            </svg>
+            <svg class="brand-mark" aria-hidden="true"><use href="#brand-mark"/></svg>
             <span>StudySpace</span>
           </div>
           <p class="auth-tagline">Live campus rooms and individual seats, without the guesswork.</p>
@@ -741,7 +741,6 @@
 const $ = s => document.querySelector(s);
 const authSection = $('#authSection');
 const appSection = $('#appSection');
-const userBar = $('#userBar');
 const dayEl = $('#day');
 const seatsEl = $('#seats');
 const hoursEl = $('#hours');
@@ -761,6 +760,11 @@ let selectedSeatNo = null;
 let detailHitboxes = [];
 let dismissedPastKeys = new Set();
 let lastPastRows = [];
+let dailyQuota = 3;
+let serverDay = '';
+let serverHour = new Date().getHours();
+
+const pastRecordKey = r => `${r.kind}:${r.id}:${r.status}`;
 
 function localIso(offsetDays = 0) {
   const d = new Date();
@@ -769,6 +773,7 @@ function localIso(offsetDays = 0) {
 }
 
 const todayIso = localIso(0);
+serverDay = todayIso;
 dayEl.value = localIso(1);
 dayEl.min = todayIso;
 
@@ -1139,8 +1144,8 @@ function drawRoomPlan(room) {
     }));
     actBox.append(rowAct);
   } else if (!isQuiet && room.bookable) {
-    // Group room requires total party >= half of room capacity
-    const minParty = room.min_party || Math.max(2, Math.ceil((Number(room.seats) || 4) / 2));
+    // Group room requires total party >= half of room capacity (provided by API as min_party)
+    const minParty = Number(room.min_party);
     const reqMates = minParty - 1;
     const sampleIds = Array.from({ length: reqMates }, (_, i) => 'S20260' + String(i + 2).padStart(2, '0')).join(', ');
     const box = document.createElement('div');
@@ -1163,7 +1168,7 @@ function drawRoomPlan(room) {
     actBox.append(box);
   } else if (room.can_join) {
     if (!isQuiet) {
-      const minParty = room.min_party || Math.max(2, Math.ceil((Number(room.seats) || 4) / 2));
+      const minParty = Number(room.min_party);
       const reqMates = minParty - 1;
       const sampleIds = Array.from({ length: reqMates }, (_, i) => 'S20260' + String(i + 7).padStart(2, '0')).join(', ');
       const box = document.createElement('div');
@@ -1461,7 +1466,7 @@ function renderList(container, rows, mode) {
     if (mode === 'history') {
       $('#quotaBar').textContent = isAdmin
         ? 'Staff account (booking disabled)'
-        : dayEl.value + ' quota: 0 / 3 hours used';
+        : `${dayEl.value} quota: 0 / ${dailyQuota} hours used`;
       $('#clearClosedBtn').classList.add('hidden');
       lastPastRows = [];
     }
@@ -1476,7 +1481,6 @@ function renderList(container, rows, mode) {
     return;
   }
 
-  const nowHour = new Date().getHours();
   const span = Number(hoursEl.value);
 
   if (mode === 'history') {
@@ -1488,18 +1492,20 @@ function renderList(container, rows, mode) {
     ).length;
     $('#quotaBar').textContent = isAdmin
       ? 'Staff account (booking disabled)'
-      : dayEl.value + ' quota: ' + usedOnDay + ' / 3 hours used';
+      : `${dayEl.value} quota: ${usedOnDay} / ${dailyQuota} hours used`;
 
-    const inviteRows = rows.filter(r => r.kind === 'invitation' && r.status === 'invited');
+    const isEnded = r => r.day < serverDay || (r.day === serverDay && r.hour < serverHour);
+    const inviteRows = rows.filter(r => r.kind === 'invitation' && r.status === 'invited' && !isEnded(r));
     const activeRows = rows.filter(
-      r => (r.kind === 'booking' && (r.status === 'pending' || r.status === 'active' || r.status === 'checked_in'))
+      r => !isEnded(r) && (
+        (r.kind === 'booking' && (r.status === 'pending' || r.status === 'active' || r.status === 'checked_in'))
         || (r.kind === 'invitation' && r.status === 'confirmed')
         || (r.kind === 'queue' && r.status === 'waiting')
+      )
     );
     const allPastRows = rows.filter(r => !inviteRows.includes(r) && !activeRows.includes(r));
-    const pastKey = r => `${r.kind}:${r.id}:${r.status}`;
     lastPastRows = allPastRows;
-    const visiblePastRows = allPastRows.filter(r => !dismissedPastKeys.has(pastKey(r)));
+    const visiblePastRows = allPastRows.filter(r => !dismissedPastKeys.has(pastRecordKey(r)));
 
     const clearBtn = $('#clearClosedBtn');
     if (allPastRows.length === 0) {
@@ -1528,7 +1534,7 @@ function renderList(container, rows, mode) {
       }
       const actions = document.createElement('div');
       actions.className = 'row-actions';
-      const isFuture = row.day > todayIso || (row.day === todayIso && row.hour > nowHour);
+      const isFuture = row.day > serverDay || (row.day === serverDay && row.hour > serverHour);
 
       if (row.kind === 'invitation' && row.status === 'invited') {
         actions.append(makeButton('Confirm', true, async () => {
@@ -2052,6 +2058,15 @@ for (const btn of document.querySelectorAll('[data-fill-id]')) {
   };
 }
 
+function applySessionMeta(res) {
+  if (res.server_day) {
+    serverDay = res.server_day;
+    dayEl.min = serverDay;
+  }
+  if (typeof res.server_hour === 'number') serverHour = res.server_hour;
+  if (typeof res.daily_quota === 'number') dailyQuota = res.daily_quota;
+}
+
 $('#authForm').onsubmit = async e => {
   e.preventDefault();
   $('#authError').textContent = '';
@@ -2063,6 +2078,7 @@ $('#authForm').onsubmit = async e => {
   try {
     const res = await api('/api/auth/' + authMode, 'POST', payload);
     $('#authPassword').value = '';
+    applySessionMeta(res);
     showApp(res.user);
   } catch (err) {
     $('#authError').textContent = err.message;
@@ -2075,10 +2091,9 @@ $('#refreshActivityBtn').onclick = async () => {
 };
 
 $('#clearClosedBtn').onclick = () => {
-  const pastKey = r => `${r.kind}:${r.id}:${r.status}`;
-  const hasVisible = lastPastRows.some(r => !dismissedPastKeys.has(pastKey(r)));
+  const hasVisible = lastPastRows.some(r => !dismissedPastKeys.has(pastRecordKey(r)));
   if (hasVisible) {
-    for (const r of lastPastRows) dismissedPastKeys.add(pastKey(r));
+    for (const r of lastPastRows) dismissedPastKeys.add(pastRecordKey(r));
     setStatus('Closed records hidden from view (audit history preserved).');
   } else {
     dismissedPastKeys.clear();
@@ -2102,10 +2117,9 @@ document.querySelector('nav').onclick = e => {
 };
 
 dayEl.onchange = () => {
-  if (dayEl.value === todayIso) {
-    const nowH = new Date().getHours();
-    if (selectedHour <= nowH) {
-      selectedHour = Math.min(19, Math.max(9, nowH + 1));
+  if (dayEl.value === serverDay) {
+    if (selectedHour <= serverHour) {
+      selectedHour = Math.min(19, Math.max(9, serverHour + 1));
     }
   }
   setStatus('');
@@ -2128,6 +2142,7 @@ $('#filters').onsubmit = e => {
 (async () => {
   try {
     const res = await api('/api/auth/me');
+    applySessionMeta(res);
     showApp(res.user);
   } catch {
     showAuth();

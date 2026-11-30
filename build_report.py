@@ -41,11 +41,6 @@ def heading(text):
     paragraph(text, "Heading2")
 
 
-def code(text):
-    story.append(Preformatted(text, styles["Code"]))
-    story.append(Spacer(1, 8))
-
-
 def table(rows, widths):
     item = Table(
         [[Paragraph(escape(str(cell)), styles["BodyText"]) for cell in row] for row in rows],

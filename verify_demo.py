@@ -108,7 +108,10 @@ with TemporaryDirectory() as directory:
         assert sorted(outcomes) == [200, 409], outcomes
         winner = c1 if outcomes[0] == 200 else c2
         loser = c2 if outcomes[0] == 200 else c1
-        winner_id = 1 if outcomes[0] == 200 else 2
+
+        # Verify /api/auth/me exposes daily_quota and server clock
+        st, me = winner.call("auth/me")
+        assert st == 200 and me["daily_quota"] == app.DAILY_QUOTA and me["server_day"]
 
         # Loser CAN still reserve Seat #2 in the exact same quiet room & hour!
         st, res = loser.call(f"reserve/{s_q1_09}", "POST", {"seat_no": 2})
@@ -168,10 +171,11 @@ with TemporaryDirectory() as directory:
         st, act = c13.call(f"invitations/{c10_bid}/confirm", "POST")
         assert st == 200 and act["activated"] is True
 
-        # 5. Atomic rollback on injected promotion failure + BEFORE UPDATE granularity trigger
-        c14 = Client(base)
-        assert c14.call("auth/register", "POST", {"student_no": "S2026014", "name": "Nora", "password": "password14"})[0] == 201
-        # c14 joins Cedar quiet room? Use Juniper 13:00 group waitlist rollback test below; here verify BEFORE UPDATE granularity trigger
+        # 5. BEFORE UPDATE granularity trigger + /api/occupied marks confirmed co-bookers as 'held'
+        st, occ_peer = c4.call(f"occupied?day={tomorrow}")
+        assert st == 200
+        jun_occ = next(r for r in occ_peer if r["id"] == s_g2_09)
+        assert jun_occ["action"] == "held" and jun_occ["min_party"] == 3
         with closing(app.connect()) as db:
             try:
                 with db:
@@ -217,6 +221,35 @@ with TemporaryDirectory() as directory:
             with db:
                 res = app.mutate(db, "no_show", g3_bid, {"id": 11, "role": "admin"}, clock=(tomorrow, 13))
             assert res["changed"] == 1 and res["promoted_student_id"] == 7
+            # Promoted waiter's peers CAN confirm during the in-progress grace window,
+            # while a >15m stale pending booking auto-expires and promotes the next waiter.
+            promoted_bid = db.execute(
+                "SELECT id FROM booking WHERE slot_id = ? AND student_id = 7 AND status = 'pending'",
+                (s_g2_13,),
+            ).fetchone()["id"]
+            db.execute(
+                "INSERT INTO waitlist(slot_id, student_id, co_bookers) VALUES (?, 10, 'S2026011,S2026012')",
+                (s_g2_13,),
+            )
+            db.execute(
+                "UPDATE booking SET created_at = datetime('now', '-20 minutes') WHERE id = ?",
+                (promoted_bid,),
+            )
+            db.commit()
+            assert app.expire_stale_pending(db, clock=(tomorrow, 13)) == 1
+            assert db.execute("SELECT status FROM booking WHERE id = ?", (promoted_bid,)).fetchone()[0] == "cancelled"
+            next_row = db.execute(
+                "SELECT id, student_id, status FROM booking WHERE slot_id = ? AND status = 'pending'",
+                (s_g2_13,),
+            ).fetchone()
+            assert next_row is not None and next_row["student_id"] == 10
+            # Peers can confirm this fresh in-progress promotion within grace window
+            c11_id = db.execute("SELECT id FROM student WHERE student_no = 'S2026011'").fetchone()["id"]
+            c12_id = db.execute("SELECT id FROM student WHERE student_no = 'S2026012'").fetchone()["id"]
+            with db:
+                assert app.mutate(db, "confirm_invite", next_row["id"], {"id": c11_id, "role": "student"}, clock=(tomorrow, 13))["activated"] is False
+            with db:
+                assert app.mutate(db, "confirm_invite", next_row["id"], {"id": c12_id, "role": "student"}, clock=(tomorrow, 13))["activated"] is True
 
         # 7. Floorplan returns per-seat states for quiet rooms and group states for group rooms
         st, fp = winner.call(f"floorplan?day={tomorrow}&hour=9")
