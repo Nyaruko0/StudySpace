@@ -25,8 +25,8 @@ StudySpace/
 │                        # confirm/decline, granularity triggers, rollback, strict check-in, and RBAC
 ├── benchmark.py         # Index performance benchmark on 401,500 synthetic slots
 ├── results.json         # Latest reproducible benchmark output & EXPLAIN QUERY PLAN traces
-├── build_report.py      # ReportLab script to build output/pdf/StudySpace-report.pdf
 ├── analytics.png        # Application live floor-map screenshot
+├── AGENTS.md            # Project run commands, gotchas, and housekeeping rules
 └── README.md            # Project overview, structure, dependencies, and run instructions
 ```
 
@@ -34,11 +34,9 @@ StudySpace/
 
 ## Dependencies
 
-- **Runtime (Application & Tests)**: **Zero third-party packages required.**
+- **Zero third-party packages required.**
   - Python **3.11+**
   - SQLite **3.35+** (bundled with Python; required for `RETURNING` and partial unique indexes)
-- **Optional (PDF Report Regeneration only)**:
-  - `reportlab` (`pip install reportlab`)
 
 ---
 
@@ -72,9 +70,4 @@ python verify_demo.py
 Reproduce the index benchmark on 401,500 slots and 100,375 bookings:
 ```bash
 python benchmark.py
-```
-
-Regenerate the PDF report:
-```bash
-python build_report.py --team "Member names & majors" --repo "https://github.com/Nyaruko0/StudySpace" --video "https://..."
 ```
