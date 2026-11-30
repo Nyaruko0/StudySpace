@@ -223,6 +223,11 @@ with TemporaryDirectory() as directory:
         st, wb_analytics = c1.call(f"analytics?day={tomorrow}&whiteboard=1")
         assert st == 200 and len(wb_analytics["rooms"]) == 7
 
+        st, fp = c1.call(f"floorplan?day={tomorrow}&hour=9")
+        assert st == 200 and len(fp["rooms"]) == 9 and len(fp["hourly"]) == 11
+        fp_by_name = {r["name"]: r["state"] for r in fp["rooms"]}
+        assert fp_by_name["Cedar"] == "occupied" and fp_by_name["Pine"] == "maintenance"
+
         assert admin.call("admin/reset", "POST")[0] == 200
         assert c1.call("auth/logout", "POST")[0] == 200
         assert c1.call("bookings")[0] == 401

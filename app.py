@@ -538,6 +538,78 @@ class Handler(BaseHTTPRequestHandler):
                         {"user": actor, "server_day": today_str, "server_hour": current_hour},
                     )
 
+                if url.path == "/api/floorplan":
+                    day = date.fromisoformat(params.get("day", [today_str])[0])
+                    hour = int(params.get("hour", ["10"])[0])
+                    if not 9 <= hour <= 19:
+                        raise ValueError("Hour must be between 9 and 19.")
+                    day_iso = day.isoformat()
+                    is_past = day_iso < today_str or (day_iso == today_str and hour <= current_hour)
+                    rooms = db.execute(
+                        """
+                        SELECT r.id AS room_id, r.name, r.zone, r.seats, r.room_type,
+                               r.has_whiteboard, r.has_display, r.is_active,
+                               s.id AS slot_id, s.day, s.hour,
+                               b.id AS booking_id, b.student_id AS holder_id, b.status AS booking_status,
+                               w.id AS my_waitlist_id,
+                               (SELECT count(*) FROM waitlist w2
+                                WHERE w2.slot_id = s.id AND w2.status = 'waiting') AS waiting
+                        FROM room r
+                        LEFT JOIN slot s ON s.room_id = r.id AND s.day = ? AND s.hour = ?
+                        LEFT JOIN booking b ON b.slot_id = s.id AND b.status IN ('active', 'checked_in')
+                        LEFT JOIN waitlist w ON w.slot_id = s.id AND w.student_id = ? AND w.status = 'waiting'
+                        ORDER BY r.zone, r.name
+                        """,
+                        (day_iso, hour, actor["id"]),
+                    ).fetchall()
+                    room_list = []
+                    for r in rooms:
+                        item = dict(r)
+                        if item["is_active"] != 1:
+                            state = "maintenance"
+                        elif item["holder_id"] == actor["id"]:
+                            state = "yours"
+                        elif item["holder_id"] is not None:
+                            state = "queued" if item["my_waitlist_id"] is not None else "occupied"
+                        elif is_past or item["slot_id"] is None:
+                            state = "past"
+                        else:
+                            state = "available"
+                        item["state"] = state
+                        item["bookable"] = (state == "available") and (not is_past)
+                        item["can_cancel"] = (
+                            state == "yours" and item["booking_status"] == "active" and (not is_past)
+                        )
+                        item["can_join"] = (state == "occupied") and (not is_past)
+                        # Do not expose holder_id to students
+                        item.pop("holder_id", None)
+                        room_list.append(item)
+
+                    hourly = db.execute(
+                        """
+                        SELECT s.hour,
+                               count(*) AS total,
+                               sum(CASE WHEN b.id IS NOT NULL THEN 1 ELSE 0 END) AS occupied
+                        FROM slot s
+                        JOIN room r ON r.id = s.room_id AND r.is_active = 1
+                        LEFT JOIN booking b ON b.slot_id = s.id AND b.status IN ('active', 'checked_in')
+                        WHERE s.day = ?
+                        GROUP BY s.hour
+                        ORDER BY s.hour
+                        """,
+                        (day_iso,),
+                    ).fetchall()
+                    return self.respond(
+                        200,
+                        {
+                            "day": day_iso,
+                            "hour": hour,
+                            "is_past": is_past,
+                            "rooms": room_list,
+                            "hourly": [dict(h) for h in hourly],
+                        },
+                    )
+
                 if url.path in {"/api/slots", "/api/occupied", "/api/analytics"}:
                     day = date.fromisoformat(params.get("day", [today_str])[0])
                     seats = int(params.get("seats", ["1"])[0])
