@@ -1,0 +1,1303 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StudySpace</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #fafafa;
+    color: #171717;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    background: #ffffff;
+    border-bottom: 1px solid #e5e5e5;
+    padding: 12px 24px;
+  }
+  .bar {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 0;
+  }
+  .user-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    color: #525252;
+  }
+  .user-name {
+    color: #171717;
+    font-weight: 600;
+  }
+  main {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 24px 40px;
+  }
+  /* Auth screen */
+  .auth-wrap {
+    max-width: 400px;
+    margin: 56px auto;
+    background: #ffffff;
+    border: 1px solid #e5e5e5;
+    border-radius: 8px;
+    padding: 24px;
+  }
+  .auth-wrap h2 {
+    margin: 0 0 16px;
+  }
+  .auth-tabs {
+    display: inline-flex;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+    margin-bottom: 16px;
+  }
+  .auth-tabs button {
+    height: 30px;
+    border: 0;
+    background: transparent;
+    color: #525252;
+  }
+  .auth-tabs button[aria-pressed="true"] {
+    background: #171717;
+    color: #ffffff;
+  }
+  .auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .auth-form input {
+    width: 100%;
+  }
+  .demo-hint {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid #e5e5e5;
+    font-size: 12px;
+    color: #525252;
+  }
+  .demo-hint summary {
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .demo-quick {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+  }
+  .demo-quick button {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  /* App controls */
+  .controls {
+    background: #ffffff;
+    border: 1px solid #e5e5e5;
+    border-radius: 8px;
+    padding: 16px;
+    display: flex;
+    gap: 12px;
+    align-items: end;
+    flex-wrap: wrap;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #525252;
+  }
+  .checks {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 6px;
+    font-size: 13px;
+    color: #171717;
+  }
+  .checks label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  input, select, button {
+    font: inherit;
+    font-size: 13px;
+    border-radius: 4px;
+  }
+  input[type="date"], input[type="text"], input[type="password"], input[type="number"], select {
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid #d4d4d4;
+    background: #ffffff;
+    color: #171717;
+  }
+  button {
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid #d4d4d4;
+    background: #ffffff;
+    color: #171717;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) {
+    background: #f5f5f5;
+  }
+  button.primary {
+    background: #171717;
+    border-color: #171717;
+    color: #ffffff;
+  }
+  button.primary:hover:not(:disabled) {
+    background: #2e2e2e;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin: 20px 0 12px;
+    flex-wrap: wrap;
+  }
+  nav {
+    display: inline-flex;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    background: #ffffff;
+    padding: 2px;
+    gap: 2px;
+  }
+  nav button {
+    height: 30px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: #525252;
+    padding: 0 12px;
+  }
+  nav button[aria-pressed="true"] {
+    background: #171717;
+    color: #ffffff;
+  }
+  .status-msg {
+    margin: 0;
+    font-size: 13px;
+    color: #171717;
+    min-height: 20px;
+  }
+  .status-msg.error {
+    color: #b91c1c;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .side-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .panel {
+    background: #ffffff;
+    border: 1px solid #e5e5e5;
+    border-radius: 8px;
+    padding: 16px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    margin: 18px 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #171717;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-top: 1px solid #e5e5e5;
+  }
+  .row:first-child {
+    border-top: 0;
+    padding-top: 4px;
+  }
+  .row-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .row-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #171717;
+  }
+  .row-meta {
+    font-size: 12px;
+    color: #525252;
+  }
+  .row-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .empty {
+    margin: 8px 0 0;
+    font-size: 13px;
+    color: #525252;
+  }
+  .canvas-box {
+    width: 100%;
+    border: 1px solid #e5e5e5;
+    border-radius: 4px;
+    background: #fafafa;
+    display: block;
+  }
+  .charts-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .chart-card {
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    padding: 12px;
+    background: #ffffff;
+  }
+  .chart-title {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 0 0 8px;
+  }
+  .table-wrap {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid #e5e5e5;
+    white-space: nowrap;
+  }
+  th {
+    font-size: 12px;
+    font-weight: 600;
+    color: #525252;
+    background: #fafafa;
+  }
+  .bar-track {
+    width: 72px;
+    height: 6px;
+    background: #e5e5e5;
+    border-radius: 3px;
+    display: inline-block;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  .bar-fill {
+    height: 100%;
+    background: #171717;
+    border-radius: 3px;
+  }
+  .admin-form {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: end;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #e5e5e5;
+  }
+  .hidden { display: none !important; }
+  @media (max-width: 820px) {
+    .charts-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 720px) {
+    header { padding: 12px 16px; }
+    main { padding: 16px 16px 32px; }
+    .controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+    .controls .field { min-width: 0; }
+    .controls .field:first-child, .controls .checks, .controls button[type="submit"] { grid-column: 1 / -1; }
+    .controls input, .controls select { width: 100%; min-width: 0; }
+    .layout { grid-template-columns: 1fr; }
+    .row { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+
+<header>
+  <div class="bar">
+    <h1 class="brand">StudySpace</h1>
+    <div id="userBar" class="user-bar hidden">
+      <span><span id="userName" class="user-name"></span> · <span id="userMeta"></span></span>
+      <button type="button" id="logoutBtn">Sign out</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- Login / Register view -->
+  <section id="authSection" class="auth-wrap hidden">
+    <h2 id="authTitle">Sign in to StudySpace</h2>
+    <div class="auth-tabs" role="tablist">
+      <button type="button" id="tabLogin" aria-pressed="true">Sign in</button>
+      <button type="button" id="tabRegister" aria-pressed="false">Register</button>
+    </div>
+    <form id="authForm" class="auth-form">
+      <label class="field">Student / Staff ID
+        <input id="authId" type="text" required autocomplete="username" placeholder="S2026001">
+      </label>
+      <label class="field hidden" id="authNameWrap">Full name
+        <input id="authName" type="text" autocomplete="name" placeholder="Jordan Li">
+      </label>
+      <label class="field">Password
+        <input id="authPassword" type="password" required autocomplete="current-password" placeholder="••••••••">
+      </label>
+      <p id="authError" class="status-msg error" role="alert"></p>
+      <button type="submit" id="authSubmit" class="primary">Sign in</button>
+    </form>
+    <details class="demo-hint">
+      <summary>Demo credentials for evaluation</summary>
+      <p style="margin:6px 0 4px">Student: <code>S2026001</code> – <code>S2026006</code> / <code>study123</code></p>
+      <p style="margin:0 0 8px">Staff: <code>ADMIN01</code> / <code>admin123</code></p>
+      <div class="demo-quick">
+        <button type="button" data-fill-id="S2026001" data-fill-pw="study123">Fill Student (Alice)</button>
+        <button type="button" data-fill-id="ADMIN01" data-fill-pw="admin123">Fill Staff (Admin)</button>
+      </div>
+    </details>
+  </section>
+
+  <!-- Main authenticated workspace -->
+  <section id="appSection" class="hidden">
+    <form id="filters" class="controls">
+      <label class="field">Date<input id="day" type="date" required></label>
+      <label class="field">Min seats
+        <select id="seats">
+          <option value="1">1+</option>
+          <option value="4">4+</option>
+          <option value="6">6+</option>
+          <option value="8">8+</option>
+          <option value="12">12+</option>
+        </select>
+      </label>
+      <label class="field">Duration
+        <select id="hours">
+          <option value="1">1 hour</option>
+          <option value="2">2 hours</option>
+          <option value="3">3 hours</option>
+        </select>
+      </label>
+      <label class="field">Type
+        <select id="roomType">
+          <option value="all">All</option>
+          <option value="quiet">Quiet</option>
+          <option value="group">Group</option>
+        </select>
+      </label>
+      <div class="checks">
+        <label><input id="whiteboard" type="checkbox">Whiteboard</label>
+        <label><input id="display" type="checkbox">Display</label>
+      </div>
+      <button type="submit" class="primary">Search</button>
+    </form>
+
+    <div class="toolbar">
+      <nav aria-label="Views">
+        <button type="button" data-view="slots" aria-pressed="true">Available</button>
+        <button type="button" data-view="occupied" aria-pressed="false">Waitlist</button>
+        <button type="button" data-view="analytics" aria-pressed="false">Analytics</button>
+        <button type="button" data-view="admin" aria-pressed="false" id="adminTab" class="hidden">Admin</button>
+      </nav>
+      <p id="message" class="status-msg" role="status"></p>
+    </div>
+
+    <div class="layout">
+      <section class="panel">
+        <h2 id="viewHeading">Available slots</h2>
+        <div id="content"></div>
+      </section>
+      <div class="side-stack">
+        <section class="panel" id="layoutPanel">
+          <h2 id="layoutHeading">Room floor plan</h2>
+          <canvas id="floorCanvas" class="canvas-box" width="320" height="210"></canvas>
+          <div id="layoutMeta" class="row-meta" style="margin-top:8px"></div>
+        </section>
+        <section class="panel">
+          <h2>Your activity</h2>
+          <div id="quotaBar" class="row-meta" style="margin-bottom:8px"></div>
+          <div id="bookings"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const authSection = $('#authSection');
+const appSection = $('#appSection');
+const userBar = $('#userBar');
+const dayEl = $('#day');
+const seatsEl = $('#seats');
+const hoursEl = $('#hours');
+const typeEl = $('#roomType');
+const wbEl = $('#whiteboard');
+const dispEl = $('#display');
+const msgEl = $('#message');
+const adminTab = $('#adminTab');
+
+let currentUser = null;
+let authMode = 'login';
+let view = 'slots';
+let requestId = 0;
+let selectedRoom = null;
+
+function localIso(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+}
+
+const todayIso = localIso(0);
+dayEl.value = localIso(1);
+dayEl.min = todayIso;
+
+function setStatus(text, isError = false) {
+  msgEl.textContent = text;
+  msgEl.classList.toggle('error', isError);
+}
+
+function fmtHour(hour, span = 1) {
+  const start = String(hour).padStart(2, '0') + ':00';
+  const end = String(hour + span).padStart(2, '0') + ':00';
+  return start + ' - ' + end;
+}
+
+async function api(url, method = 'GET', body = null) {
+  const opts = { method, headers: {}, credentials: 'same-origin' };
+  if (body !== null) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, opts);
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    data = { error: 'Unexpected server response.' };
+  }
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    showAuth('Session expired. Please sign in again.');
+    throw new Error(data.error || 'Please sign in.');
+  }
+  if (!res.ok) throw new Error(data.error || 'Request failed.');
+  return data;
+}
+
+/* ---------- High-DPI Canvas Room Floor Plan ---------- */
+function drawRoomPlan(room) {
+  const canvas = $('#floorCanvas');
+  const heading = $('#layoutHeading');
+  const meta = $('#layoutMeta');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 320;
+  const h = 210;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#fafafa';
+  ctx.fillRect(0, 0, w, h);
+
+  if (!room) {
+    heading.textContent = 'Room floor plan';
+    meta.textContent = 'Select any room to preview seating and equipment layout.';
+    ctx.fillStyle = '#737373';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('No room selected', w / 2, h / 2);
+    return;
+  }
+
+  heading.textContent = room.name + ' · Floor plan';
+  const tags = [room.zone, room.room_type, room.seats + ' seats'];
+  if (room.has_whiteboard) tags.push('whiteboard');
+  if (room.has_display) tags.push('display');
+  meta.textContent = tags.join(' · ');
+
+  // Architectural room walls
+  const padX = 22, padY = 24;
+  const rw = w - padX * 2, rh = h - padY * 2;
+  ctx.strokeStyle = '#171717';
+  ctx.lineWidth = 2;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(padX, padY, rw, rh);
+  ctx.strokeRect(padX, padY, rw, rh);
+
+  // Subtle architectural grid
+  ctx.strokeStyle = '#f0f0f0';
+  ctx.lineWidth = 1;
+  for (let gx = padX + 20; gx < padX + rw; gx += 20) {
+    ctx.beginPath(); ctx.moveTo(gx, padY + 1); ctx.lineTo(gx, padY + rh - 1); ctx.stroke();
+  }
+  for (let gy = padY + 20; gy < padY + rh; gy += 20) {
+    ctx.beginPath(); ctx.moveTo(padX + 1, gy); ctx.lineTo(padX + rw - 1, gy); ctx.stroke();
+  }
+
+  // Door swing arc at bottom-left
+  ctx.strokeStyle = '#fafafa';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(padX + 12, padY + rh); ctx.lineTo(padX + 34, padY + rh); ctx.stroke();
+  ctx.strokeStyle = '#737373';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(padX + 12, padY + rh); ctx.lineTo(padX + 12, padY + rh - 20); ctx.stroke();
+  ctx.beginPath(); ctx.arc(padX + 12, padY + rh, 20, -Math.PI / 2, 0); ctx.stroke();
+
+  // Wall equipment markers
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  if (room.has_whiteboard) {
+    ctx.fillStyle = '#171717';
+    ctx.fillRect(padX + 24, padY - 3, 66, 5);
+    ctx.fillStyle = '#525252';
+    ctx.fillText('Whiteboard', padX + 57, padY - 7);
+  }
+  if (room.has_display) {
+    ctx.fillStyle = '#171717';
+    ctx.fillRect(padX + rw - 82, padY - 3, 58, 5);
+    ctx.fillStyle = '#525252';
+    ctx.fillText('Display', padX + rw - 53, padY - 7);
+  }
+
+  const drawChair = (cx, cy, angle) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#e5e5e5';
+    ctx.strokeStyle = '#404040';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-6, -5, 12, 10, 2);
+    ctx.fill();
+    ctx.stroke();
+    // Backrest bar
+    ctx.fillStyle = '#171717';
+    ctx.fillRect(-6, -7, 12, 2.5);
+    ctx.restore();
+  };
+
+  const seats = Number(room.seats) || 4;
+  if (room.room_type === 'quiet') {
+    // Individual partitioned study carrels
+    const cols = Math.min(5, Math.ceil(seats / 2));
+    const rowsCount = Math.ceil(seats / cols);
+    const cellW = (rw - 28) / cols;
+    const cellH = (rh - 34) / Math.max(rowsCount, 1);
+    let drawn = 0;
+    for (let r = 0; r < rowsCount && drawn < seats; r++) {
+      for (let c = 0; c < cols && drawn < seats; c++) {
+        const dx = padX + 18 + c * cellW;
+        const dy = padY + 20 + r * cellH;
+        const dw = Math.min(38, cellW - 10);
+        const dh = 18;
+        ctx.fillStyle = '#f5f5f5';
+        ctx.strokeStyle = '#525252';
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(dx, dy, dw, dh);
+        ctx.strokeRect(dx, dy, dw, dh);
+        // Partition top/sides
+        ctx.strokeStyle = '#171717';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(dx, dy + dh); ctx.lineTo(dx, dy); ctx.lineTo(dx + dw, dy); ctx.lineTo(dx + dw, dy + dh);
+        ctx.stroke();
+        drawChair(dx + dw / 2, dy + dh + 10, Math.PI);
+        drawn++;
+      }
+    }
+  } else {
+    // Group conference table(s)
+    const tables = seats > 10 ? 2 : 1;
+    const seatsPerTable = Math.ceil(seats / tables);
+    let remaining = seats;
+    for (let t = 0; t < tables; t++) {
+      const count = Math.min(seatsPerTable, remaining);
+      remaining -= count;
+      const tw = tables === 1 ? Math.min(rw - 76, 175) : Math.min((rw - 70) / 2, 108);
+      const th = 42;
+      const tx = tables === 1
+        ? padX + (rw - tw) / 2
+        : padX + 26 + t * (tw + 26);
+      const ty = padY + (rh - th) / 2;
+
+      ctx.fillStyle = '#f5f5f5';
+      ctx.strokeStyle = '#404040';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(tx, ty, tw, th, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      const topCount = Math.ceil(count / 2);
+      const botCount = count - topCount;
+      for (let i = 0; i < topCount; i++) {
+        const cx = tx + ((i + 0.5) / topCount) * tw;
+        drawChair(cx, ty - 11, 0);
+      }
+      for (let i = 0; i < botCount; i++) {
+        const cx = tx + ((i + 0.5) / botCount) * tw;
+        drawChair(cx, ty + th + 11, Math.PI);
+      }
+    }
+  }
+}
+
+/* ---------- High-DPI Canvas Analytics Charts ---------- */
+function drawRoomBarChart(canvas, rooms) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 300;
+  const h = Math.max(180, rooms.length * 24 + 28);
+  canvas.style.height = h + 'px';
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const labelW = 64;
+  const rightPad = 48;
+  const barArea = Math.max(40, w - labelW - rightPad);
+  const maxVal = Math.max(10, ...rooms.map(r => Number(r.utilization) || 0));
+
+  ctx.font = '12px system-ui, sans-serif';
+  rooms.forEach((r, idx) => {
+    const y = 14 + idx * 24;
+    ctx.fillStyle = '#171717';
+    ctx.textAlign = 'right';
+    ctx.fillText(r.name, labelW - 8, y + 11);
+
+    ctx.fillStyle = '#f0f0f0';
+    ctx.fillRect(labelW, y + 1, barArea, 12);
+
+    const bw = (Number(r.utilization) / maxVal) * barArea;
+    ctx.fillStyle = '#171717';
+    ctx.fillRect(labelW, y + 1, Math.max(bw, r.occupied > 0 ? 3 : 0), 12);
+
+    ctx.fillStyle = '#525252';
+    ctx.textAlign = 'left';
+    ctx.fillText(r.utilization + '%', labelW + barArea + 6, y + 11);
+  });
+}
+
+function drawHourlyChart(canvas, hours) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 300;
+  const h = 196;
+  canvas.style.height = h + 'px';
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const padL = 28, padR = 12, padT = 18, padB = 28;
+  const chartW = w - padL - padR;
+  const chartH = h - padT - padB;
+  const maxY = Math.max(4, ...hours.map(d => Math.max(d.occupied, d.waiting)));
+
+  // Horizontal grid lines
+  ctx.strokeStyle = '#e5e5e5';
+  ctx.lineWidth = 1;
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillStyle = '#737373';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    const val = Math.round((maxY * i) / 4);
+    const y = padT + chartH - (chartH * i) / 4;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillText(String(val), padL - 6, y + 4);
+  }
+
+  const step = chartW / Math.max(hours.length, 1);
+  const barW = Math.max(8, step * 0.52);
+
+  // Reserved bars
+  hours.forEach((d, idx) => {
+    const cx = padL + (idx + 0.5) * step;
+    const bh = (d.occupied / maxY) * chartH;
+    ctx.fillStyle = '#171717';
+    ctx.fillRect(cx - barW / 2, padT + chartH - bh, barW, bh);
+
+    if (idx % 2 === 0 || hours.length <= 8) {
+      ctx.fillStyle = '#525252';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(d.hour).padStart(2, '0'), cx, h - 10);
+    }
+  });
+
+  // Waitlist line overlay
+  ctx.strokeStyle = '#737373';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  hours.forEach((d, idx) => {
+    const cx = padL + (idx + 0.5) * step;
+    const wy = padT + chartH - (d.waiting / maxY) * chartH;
+    if (idx === 0) ctx.moveTo(cx, wy);
+    else ctx.lineTo(cx, wy);
+  });
+  ctx.stroke();
+  hours.forEach((d, idx) => {
+    const cx = padL + (idx + 0.5) * step;
+    const wy = padT + chartH - (d.waiting / maxY) * chartH;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#171717';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, wy, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  // Minimal legend
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#171717';
+  ctx.fillRect(padL, 4, 8, 8);
+  ctx.fillStyle = '#525252';
+  ctx.fillText('Reserved', padL + 12, 12);
+  ctx.strokeStyle = '#171717';
+  ctx.beginPath(); ctx.arc(padL + 74, 8, 3, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillText('Waiting', padL + 81, 12);
+}
+
+/* ---------- Action button with stale-status protection ---------- */
+function makeButton(label, primary, handler) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = label;
+  if (primary) btn.className = 'primary';
+  btn.onclick = async () => {
+    const startUserId = currentUser ? currentUser.id : null;
+    const startView = view;
+    btn.disabled = true;
+    try {
+      const msg = await handler();
+      if (msg && currentUser && currentUser.id === startUserId && view === startView) {
+        setStatus(msg, false);
+      }
+    } catch (err) {
+      if (currentUser && currentUser.id === startUserId && view === startView) {
+        setStatus(err.message, true);
+      }
+    } finally {
+      if (currentUser && currentUser.id === startUserId) {
+        await refresh();
+      }
+      btn.disabled = false;
+    }
+  };
+  return btn;
+}
+
+function renderList(container, rows, mode) {
+  container.replaceChildren();
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  if (!rows.length) {
+    if (mode === 'history') {
+      $('#quotaBar').textContent = isAdmin
+        ? 'Staff account (booking disabled)'
+        : dayEl.value + ' quota: 0 / 3 hours used';
+    }
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = {
+      slots: 'No open slots match these filters.',
+      occupied: 'No occupied slots match these filters.',
+      history: isAdmin ? 'Sign in as a student to book rooms.' : 'No bookings or waitlist entries yet.'
+    }[mode];
+    container.append(p);
+    return;
+  }
+
+  const nowHour = new Date().getHours();
+  const span = Number(hoursEl.value);
+
+  if (mode === 'history') {
+    const usedOnDay = rows.filter(
+      r => r.kind === 'booking' && r.day === dayEl.value && (r.status === 'active' || r.status === 'checked_in')
+    ).length;
+    $('#quotaBar').textContent = isAdmin
+      ? 'Staff account (booking disabled)'
+      : dayEl.value + ' quota: ' + usedOnDay + ' / 3 hours used';
+
+    const activeRows = rows.filter(
+      r => (r.kind === 'booking' && (r.status === 'active' || r.status === 'checked_in'))
+        || (r.kind === 'queue' && r.status === 'waiting')
+    );
+    const pastRows = rows.filter(r => !activeRows.includes(r));
+
+    const appendGroup = (headingText, list) => {
+      if (!list.length) return;
+      if (headingText) {
+        const h = document.createElement('h3');
+        h.textContent = headingText;
+        container.append(h);
+      }
+      for (const row of list) {
+        const item = document.createElement('div');
+        item.className = 'row';
+        const info = document.createElement('div');
+        info.className = 'row-info';
+        const title = document.createElement('div');
+        title.className = 'row-title';
+        title.textContent = row.name + '  ' + fmtHour(row.hour, 1);
+        const meta = document.createElement('div');
+        meta.className = 'row-meta';
+        const pos = row.position ? ' · Queue #' + row.position : '';
+        meta.textContent = row.day + ' · ' + row.status.replace('_', ' ') + pos;
+        const actions = document.createElement('div');
+        actions.className = 'row-actions';
+        const isFuture = row.day > todayIso || (row.day === todayIso && row.hour > nowHour);
+        if (row.kind === 'booking' && row.status === 'active' && isFuture) {
+          actions.append(makeButton('Cancel', false, async () => {
+            const res = await api('/api/cancel/' + row.id, 'POST');
+            return res.promoted_student_id ? 'Cancelled. Next waiter promoted.' : 'Reservation cancelled.';
+          }));
+        }
+        if (row.kind === 'queue' && row.status === 'waiting') {
+          actions.append(makeButton('Withdraw', false, async () => {
+            await api('/api/withdraw/' + row.id, 'POST');
+            return 'Removed from waitlist.';
+          }));
+        }
+        info.append(title, meta);
+        item.append(info);
+        if (actions.childNodes.length) item.append(actions);
+        container.append(item);
+      }
+    };
+
+    appendGroup('', activeRows);
+    appendGroup('Past / closed', pastRows);
+    return;
+  }
+
+  if (!selectedRoom && rows.length) {
+    selectedRoom = rows[0];
+    drawRoomPlan(selectedRoom);
+  }
+
+  for (const row of rows) {
+    const item = document.createElement('div');
+    item.className = 'row';
+    const info = document.createElement('div');
+    info.className = 'row-info';
+    const title = document.createElement('div');
+    title.className = 'row-title';
+    title.textContent = row.name + '  ' + fmtHour(row.hour, mode === 'slots' ? span : 1);
+
+    const meta = document.createElement('div');
+    meta.className = 'row-meta';
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+
+    const previewBtn = document.createElement('button');
+    previewBtn.type = 'button';
+    previewBtn.textContent = 'Plan';
+    previewBtn.onclick = () => {
+      selectedRoom = row;
+      drawRoomPlan(row);
+    };
+    actions.append(previewBtn);
+
+    if (mode === 'slots') {
+      const equip = [row.room_type, row.seats + ' seats'];
+      if (row.has_whiteboard) equip.push('whiteboard');
+      if (row.has_display) equip.push('display');
+      meta.textContent = row.zone + ' · ' + equip.join(' · ');
+      if (!isAdmin) {
+        const label = span > 1 ? 'Reserve ' + span + 'h' : 'Reserve';
+        actions.append(makeButton(label, false, async () => {
+          await api('/api/reserve/' + row.id + '?hours=' + span, 'POST');
+          return span > 1 ? 'Reserved ' + span + ' consecutive hours.' : 'Reservation confirmed.';
+        }));
+      }
+    } else {
+      meta.textContent = row.zone + ' · ' + row.seats + ' seats · ' + row.waiting + ' waiting';
+      if (!isAdmin && row.action === 'join') {
+        actions.append(makeButton('Join', false, async () => {
+          const res = await api('/api/waitlist/' + row.id, 'POST');
+          return res.already_queued ? 'Already in waitlist.' : 'Joined waitlist.';
+        }));
+      } else if (row.action === 'held') {
+        meta.textContent += ' · Yours';
+      } else if (row.action === 'queued') {
+        meta.textContent += ' · Queued';
+      }
+    }
+
+    info.append(title, meta);
+    item.append(info, actions);
+    container.append(item);
+  }
+}
+
+function renderAnalytics(container, data) {
+  container.replaceChildren();
+  if (!data.rooms.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = 'No scheduled slots in this 7-day range.';
+    container.append(p);
+    return;
+  }
+
+  const grid = document.createElement('div');
+  grid.className = 'charts-grid';
+
+  const c1 = document.createElement('div');
+  c1.className = 'chart-card';
+  c1.innerHTML = '<div class="chart-title">Room utilization (%)</div>';
+  const cv1 = document.createElement('canvas');
+  cv1.className = 'canvas-box';
+  c1.append(cv1);
+
+  const c2 = document.createElement('div');
+  c2.className = 'chart-card';
+  c2.innerHTML = '<div class="chart-title">Hourly demand (09:00 – 20:00)</div>';
+  const cv2 = document.createElement('canvas');
+  cv2.className = 'canvas-box';
+  c2.append(cv2);
+
+  grid.append(c1, c2);
+  container.append(grid);
+
+  const wrap1 = document.createElement('div');
+  wrap1.className = 'table-wrap';
+  const t1 = document.createElement('table');
+  t1.innerHTML = '<thead><tr><th>Room</th><th>Scheduled</th><th>Reserved</th><th>Checked in</th><th>No-show</th><th>Waiting</th><th>Utilization</th></tr></thead>';
+  const tb1 = document.createElement('tbody');
+  for (const r of data.rooms) {
+    const tr = tb1.insertRow();
+    tr.insertCell().textContent = r.name;
+    tr.insertCell().textContent = r.slots;
+    tr.insertCell().textContent = r.occupied;
+    tr.insertCell().textContent = r.checked_in;
+    tr.insertCell().textContent = r.no_shows;
+    tr.insertCell().textContent = r.waiting;
+    const util = tr.insertCell();
+    util.innerHTML = '<span class="bar-track"><span class="bar-fill" style="width:' + Math.min(100, r.utilization) + '%"></span></span>' + r.utilization + '%';
+  }
+  t1.append(tb1);
+  wrap1.append(t1);
+  container.append(wrap1);
+
+  requestAnimationFrame(() => {
+    drawRoomBarChart(cv1, data.rooms);
+    drawHourlyChart(cv2, data.hours);
+  });
+}
+
+function renderAdmin(container, data) {
+  container.replaceChildren();
+
+  const form = document.createElement('form');
+  form.className = 'admin-form';
+  form.innerHTML = `
+    <label class="field">Name<input name="name" type="text" required placeholder="Pine"></label>
+    <label class="field">Zone<input name="zone" type="text" required placeholder="Library / L3"></label>
+    <label class="field">Seats<input name="seats" type="number" min="1" value="6" style="width:72px"></label>
+    <label class="field">Type<select name="room_type"><option value="group">Group</option><option value="quiet">Quiet</option></select></label>
+    <button type="submit" class="primary">Add room</button>
+  `;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    try {
+      await api('/api/admin/rooms', 'POST', {
+        name: fd.get('name'),
+        zone: fd.get('zone'),
+        seats: Number(fd.get('seats')),
+        room_type: fd.get('room_type'),
+        has_whiteboard: true,
+        has_display: fd.get('room_type') === 'group'
+      });
+      setStatus('Room added and scheduled.');
+      await refresh();
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  };
+  form.append(makeButton('Reset demo data', false, async () => {
+    await api('/api/admin/reset', 'POST');
+    return 'Demo database reset to initial state.';
+  }));
+  container.append(form);
+
+  const hRooms = document.createElement('h3');
+  hRooms.textContent = 'Rooms';
+  container.append(hRooms);
+  for (const r of data.rooms) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const info = document.createElement('div');
+    info.className = 'row-info';
+    const title = document.createElement('div');
+    title.className = 'row-title';
+    title.textContent = r.name;
+    const meta = document.createElement('div');
+    meta.className = 'row-meta';
+    meta.textContent = `${r.zone} · ${r.seats} seats · ${r.room_type} · ${r.is_active ? 'active' : 'maintenance'}`;
+    info.append(title, meta);
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+    const planBtn = document.createElement('button');
+    planBtn.type = 'button';
+    planBtn.textContent = 'Plan';
+    planBtn.onclick = () => { selectedRoom = r; drawRoomPlan(r); };
+    actions.append(planBtn);
+    actions.append(makeButton(r.is_active ? 'Disable' : 'Enable', false, async () => {
+      const res = await api('/api/admin/rooms/' + r.id + '/toggle', 'POST');
+      if (res.is_active === 0 && res.released_bookings > 0) {
+        return `Room set to maintenance (${res.released_bookings} future booking(s) cancelled).`;
+      }
+      return 'Room status updated.';
+    }));
+    row.append(info, actions);
+    container.append(row);
+  }
+
+  const hBk = document.createElement('h3');
+  hBk.textContent = 'Live & upcoming bookings (check-in / no-show active during scheduled hour)';
+  container.append(hBk);
+  if (!data.bookings.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = 'No upcoming bookings.';
+    container.append(p);
+    return;
+  }
+  for (const b of data.bookings) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const info = document.createElement('div');
+    info.className = 'row-info';
+    const title = document.createElement('div');
+    title.className = 'row-title';
+    title.textContent = `${b.room_name}  ${fmtHour(b.hour, 1)}`;
+    const meta = document.createElement('div');
+    meta.className = 'row-meta';
+    const liveTag = b.in_progress ? ' · In progress now' : ' · Scheduled';
+    meta.textContent = `${b.day} · ${b.student_name} (${b.student_no}) · ${b.status.replace('_', ' ')}${b.status === 'active' ? liveTag : ''}`;
+    info.append(title, meta);
+    row.append(info);
+    if (b.status === 'active' && b.in_progress) {
+      const btns = document.createElement('div');
+      btns.className = 'row-actions';
+      btns.append(makeButton('Confirm check-in', true, async () => {
+        await api('/api/checkin/' + b.id, 'POST');
+        return 'Student checked in by staff.';
+      }));
+      btns.append(makeButton('Mark no-show', false, async () => {
+        const res = await api('/api/no_show/' + b.id, 'POST');
+        return res.promoted_student_id ? 'Marked no-show. Next waiter promoted.' : 'Marked no-show.';
+      }));
+      row.append(btns);
+    }
+    container.append(row);
+  }
+}
+
+async function refresh() {
+  if (!currentUser) return;
+  const id = ++requestId;
+  const isAdmin = currentUser.role === 'admin';
+  adminTab.classList.toggle('hidden', !isAdmin);
+  if (view === 'admin' && !isAdmin) {
+    view = 'slots';
+    syncNav();
+  }
+
+  const params = new URLSearchParams({
+    day: dayEl.value,
+    seats: seatsEl.value,
+    hours: hoursEl.value,
+    room_type: typeEl.value,
+    whiteboard: wbEl.checked ? '1' : '0',
+    display: dispEl.checked ? '1' : '0'
+  });
+
+  try {
+    const endpoint = view === 'admin' ? '/api/admin/overview' : '/api/' + view + '?' + params;
+    const [mainData, history] = await Promise.all([
+      api(endpoint),
+      api('/api/bookings')
+    ]);
+    if (id !== requestId) return;
+
+    const heading = $('#viewHeading');
+    const content = $('#content');
+    if (view === 'slots') {
+      heading.textContent = 'Available slots (' + mainData.length + ')';
+      renderList(content, mainData, 'slots');
+    } else if (view === 'occupied') {
+      heading.textContent = 'Occupied slots (' + mainData.length + ')';
+      renderList(content, mainData, 'occupied');
+    } else if (view === 'analytics') {
+      heading.textContent = '7-day utilization from ' + dayEl.value;
+      renderAnalytics(content, mainData);
+    } else {
+      heading.textContent = 'Facilities management';
+      renderAdmin(content, mainData);
+    }
+    renderList($('#bookings'), history, 'history');
+  } catch (err) {
+    if (id === requestId) setStatus(err.message, true);
+  }
+}
+
+function syncNav() {
+  for (const btn of document.querySelectorAll('nav button')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.view === view));
+  }
+}
+
+function showAuth(errorMsg = '') {
+  currentUser = null;
+  selectedRoom = null;
+  authSection.classList.remove('hidden');
+  appSection.classList.add('hidden');
+  userBar.classList.add('hidden');
+  $('#authError').textContent = errorMsg;
+}
+
+function showApp(user) {
+  currentUser = user;
+  selectedRoom = null;
+  $('#userName').textContent = user.name;
+  $('#userMeta').textContent = user.role === 'admin' ? user.student_no + ' (Staff)' : user.student_no;
+  authSection.classList.add('hidden');
+  appSection.classList.remove('hidden');
+  userBar.classList.remove('hidden');
+  view = user.role === 'admin' ? 'admin' : 'slots';
+  syncNav();
+  setStatus('');
+  drawRoomPlan(null);
+  refresh();
+}
+
+function setAuthMode(mode) {
+  authMode = mode;
+  $('#tabLogin').setAttribute('aria-pressed', String(mode === 'login'));
+  $('#tabRegister').setAttribute('aria-pressed', String(mode === 'register'));
+  $('#authTitle').textContent = mode === 'login' ? 'Sign in to StudySpace' : 'Create student account';
+  $('#authSubmit').textContent = mode === 'login' ? 'Sign in' : 'Create account';
+  $('#authNameWrap').classList.toggle('hidden', mode !== 'register');
+  $('#authName').required = mode === 'register';
+  $('#authError').textContent = '';
+}
+
+$('#tabLogin').onclick = () => setAuthMode('login');
+$('#tabRegister').onclick = () => setAuthMode('register');
+
+for (const btn of document.querySelectorAll('[data-fill-id]')) {
+  btn.onclick = () => {
+    setAuthMode('login');
+    $('#authId').value = btn.dataset.fillId;
+    $('#authPassword').value = btn.dataset.fillPw;
+  };
+}
+
+$('#authForm').onsubmit = async e => {
+  e.preventDefault();
+  $('#authError').textContent = '';
+  const payload = {
+    student_no: $('#authId').value.trim(),
+    password: $('#authPassword').value
+  };
+  if (authMode === 'register') payload.name = $('#authName').value.trim();
+  try {
+    const res = await api('/api/auth/' + authMode, 'POST', payload);
+    $('#authPassword').value = '';
+    showApp(res.user);
+  } catch (err) {
+    $('#authError').textContent = err.message;
+  }
+};
+
+$('#logoutBtn').onclick = async () => {
+  try {
+    await api('/api/auth/logout', 'POST');
+  } catch {}
+  showAuth();
+};
+
+document.querySelector('nav').onclick = e => {
+  const btn = e.target.closest('button[data-view]');
+  if (!btn) return;
+  view = btn.dataset.view;
+  syncNav();
+  setStatus('');
+  refresh();
+};
+
+for (const el of [dayEl, seatsEl, hoursEl, typeEl, wbEl, dispEl]) {
+  el.onchange = () => {
+    setStatus('');
+    refresh();
+  };
+}
+
+$('#filters').onsubmit = e => {
+  e.preventDefault();
+  setStatus('');
+  refresh();
+};
+
+(async () => {
+  try {
+    const res = await api('/api/auth/me');
+    showApp(res.user);
+  } catch {
+    showAuth();
+  }
+})();
+</script>
+</html>

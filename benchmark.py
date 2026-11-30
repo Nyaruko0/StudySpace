@@ -1,0 +1,121 @@
+"""Benchmark availability and student-history queries with and without secondary indexes."""
+import json
+import statistics
+import tempfile
+from contextlib import closing
+from datetime import date, timedelta
+from time import perf_counter
+
+from app import BENCHMARK_AVAILABILITY, ROOT, connect, hash_password
+
+DAYS = 365
+ROOMS = 100
+TOTAL_SLOTS = DAYS * ROOMS * 11
+
+STUDENT_HISTORY = """
+SELECT b.id, b.status, s.day, s.hour, r.name
+FROM booking b
+JOIN slot s ON s.id = b.slot_id
+JOIN room r ON r.id = s.room_id
+WHERE b.student_id = ?
+ORDER BY b.id DESC
+LIMIT 50
+"""
+
+with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/bench.db")) as db:
+    db.executescript((ROOT / "schema.sql").read_text(encoding="utf-8"))
+    db.executemany(
+        "INSERT INTO room(id, name, zone, seats, room_type, has_whiteboard, has_display, is_active) "
+        "VALUES (?, ?, 'Campus', ?, 'group', 1, 1, 1)",
+        ((i, f"Room {i:03}", 2 + i % 11) for i in range(1, ROOMS + 1)),
+    )
+    pw = hash_password("bench123")
+    db.executemany(
+        "INSERT INTO student(id, student_no, name, password_hash, role) VALUES (?, ?, ?, ?, 'student')",
+        ((i, f"S{i:06d}", f"Student {i}", pw) for i in range(1, 201)),
+    )
+    # Disable overlap/quota triggers for synthetic bulk load only
+    for trig in (
+        "prevent_student_time_overlap",
+        "prevent_student_time_overlap_update",
+        "enforce_daily_quota",
+        "enforce_daily_quota_update",
+    ):
+        db.execute(f"DROP TRIGGER {trig}")
+
+    days = [(date(2026, 1, 1) + timedelta(days=i)).isoformat() for i in range(DAYS)]
+    db.executemany(
+        "INSERT INTO slot(room_id, day, hour) VALUES (?, ?, ?)",
+        ((room, day, hour) for room in range(1, ROOMS + 1) for day in days for hour in range(9, 20)),
+    )
+    db.execute("INSERT INTO booking(slot_id, student_id) SELECT id, 1 + (id % 200) FROM slot WHERE id % 4 = 0")
+    bookings_count = db.execute("SELECT count(*) FROM booking").fetchone()[0]
+
+    avail_args = (days[180], 8)
+    hist_args = (42,)
+    results = {}
+
+    for label in ("without", "with"):
+        if label == "without":
+            db.execute("DROP INDEX IF EXISTS one_active_booking")
+            db.execute("DROP INDEX IF EXISTS booking_student_status")
+            db.execute("DROP INDEX IF EXISTS room_seats_active")
+        else:
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS one_active_booking "
+                "ON booking(slot_id) WHERE status IN ('active', 'checked_in')"
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS booking_student_status ON booking(student_id, status, id DESC)")
+            db.execute("CREATE INDEX IF NOT EXISTS room_seats_active ON room(is_active, seats, id)")
+        db.execute("ANALYZE")
+
+        # Availability query
+        avail_plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + BENCHMARK_AVAILABILITY, avail_args)]
+        avail_rows = [tuple(row) for row in db.execute(BENCHMARK_AVAILABILITY, avail_args)]
+        if label == "without":
+            baseline_avail = avail_rows
+        else:
+            assert baseline_avail == avail_rows
+
+        avail_runs = 7 if label == "without" else 31
+        avail_times = []
+        for _ in range(avail_runs):
+            t0 = perf_counter()
+            db.execute(BENCHMARK_AVAILABILITY, avail_args).fetchall()
+            avail_times.append((perf_counter() - t0) * 1000)
+
+        # Student history query
+        hist_plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + STUDENT_HISTORY, hist_args)]
+        hist_rows = [tuple(row) for row in db.execute(STUDENT_HISTORY, hist_args)]
+        if label == "without":
+            baseline_hist = hist_rows
+        else:
+            assert baseline_hist == hist_rows
+
+        hist_times = []
+        for _ in range(31):
+            t0 = perf_counter()
+            db.execute(STUDENT_HISTORY, hist_args).fetchall()
+            hist_times.append((perf_counter() - t0) * 1000)
+
+        results[label] = {
+            "median_ms": round(statistics.median(avail_times), 3),
+            "plan": avail_plan,
+            "history_median_ms": round(statistics.median(hist_times), 3),
+            "history_plan": hist_plan,
+        }
+
+    summary = {
+        "slots": TOTAL_SLOTS,
+        "bookings": bookings_count,
+        "rows": len(baseline_avail),
+        "query_day": avail_args[0],
+        "minimum_seats": avail_args[1],
+        "speedup_x": round(results["without"]["median_ms"] / max(results["with"]["median_ms"], 0.001), 1),
+        "history_speedup_x": round(
+            results["without"]["history_median_ms"] / max(results["with"]["history_median_ms"], 0.001), 1
+        ),
+        **results,
+    }
+    (ROOT / "results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(json.dumps(summary, indent=2))
