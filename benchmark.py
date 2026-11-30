@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/b
     # Disable write triggers for synthetic bulk load only
     for trig in (
         "enforce_booking_granularity_insert",
+        "enforce_booking_granularity_update",
         "prevent_student_time_overlap",
         "prevent_student_time_overlap_update",
         "enforce_daily_quota",
@@ -77,9 +78,11 @@ with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/b
         else:
             assert baseline_avail == avail_rows
 
-        avail_runs = 7 if label == "without" else 31
+        # Symmetric warm-up + identical sample count for fair warm-cache comparison
+        for _ in range(2):
+            db.execute(BENCHMARK_AVAILABILITY, avail_args).fetchall()
         avail_times = []
-        for _ in range(avail_runs):
+        for _ in range(9):
             t0 = perf_counter()
             db.execute(BENCHMARK_AVAILABILITY, avail_args).fetchall()
             avail_times.append((perf_counter() - t0) * 1000)
@@ -91,6 +94,8 @@ with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/b
         else:
             assert baseline_hist == hist_rows
 
+        for _ in range(2):
+            db.execute(STUDENT_HISTORY, hist_args).fetchall()
         hist_times = []
         for _ in range(31):
             t0 = perf_counter()

@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>StudySpace</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23171717'/%3E%3Cpath d='M7 9.5h11v4.5H11.5v2H25v6.5H14V18h6.5v-2H7z' fill='%23ffffff'/%3E%3Crect x='21' y='9.5' width='4' height='4' rx='1' fill='%23ffffff'/%3E%3C/svg%3E">
 <style>
   * { box-sizing: border-box; }
   body {
@@ -28,8 +29,17 @@
   .brand {
     font-size: 18px;
     font-weight: 600;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
     margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    display: block;
   }
   .user-bar {
     display: flex;
@@ -47,29 +57,99 @@
     margin: 0 auto;
     padding: 20px 24px 40px;
   }
-  /* Auth screen */
-  .auth-wrap {
-    max-width: 400px;
-    margin: 56px auto;
+  /* Minimalist split-pane auth screen (inspired by meiye.art editorial geometry) */
+  .auth-shell {
+    min-height: calc(100vh - 48px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 0;
+  }
+  .auth-card {
+    width: 100%;
+    max-width: 860px;
+    background: #ffffff;
+    border: 1px solid #e5e5e5;
+    border-radius: 12px;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+  }
+  .auth-visual {
+    background-color: #f7f7f7;
+    background-image:
+      linear-gradient(to right, #ededed 1px, transparent 1px),
+      linear-gradient(to bottom, #ededed 1px, transparent 1px);
+    background-size: 24px 24px;
+    border-right: 1px solid #e5e5e5;
+    padding: 36px 32px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 24px;
+  }
+  .auth-tagline {
+    margin: 14px 0 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.02em;
+    color: #171717;
+  }
+  .auth-sub {
+    margin: 8px 0 0;
+    font-size: 13px;
+    color: #525252;
+    line-height: 1.6;
+  }
+  .auth-blueprint {
+    width: 100%;
+    height: 164px;
+    display: block;
     background: #ffffff;
     border: 1px solid #e5e5e5;
     border-radius: 8px;
-    padding: 24px;
   }
-  .auth-wrap h2 { margin: 0 0 16px; }
+  .auth-metrics {
+    display: flex;
+    gap: 20px;
+    font-size: 12px;
+    color: #525252;
+    border-top: 1px solid #e5e5e5;
+    padding-top: 14px;
+  }
+  .auth-metrics strong {
+    display: block;
+    font-size: 14px;
+    color: #171717;
+    font-weight: 600;
+  }
+  .auth-pane {
+    padding: 36px 36px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .auth-pane h2 {
+    margin: 0 0 16px;
+    font-size: 18px;
+  }
   .auth-tabs {
     display: inline-flex;
+    align-self: flex-start;
     border: 1px solid #e5e5e5;
     border-radius: 6px;
     padding: 2px;
     gap: 2px;
-    margin-bottom: 16px;
+    margin-bottom: 20px;
+    background: #fafafa;
   }
   .auth-tabs button {
     height: 30px;
     border: 0;
     background: transparent;
     color: #525252;
+    padding: 0 14px;
   }
   .auth-tabs button[aria-pressed="true"] {
     background: #171717;
@@ -78,12 +158,46 @@
   .auth-form {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
   }
-  .auth-form input { width: 100%; }
+  .auth-form input {
+    width: 100%;
+    height: 38px;
+    transition: border-color 120ms ease;
+  }
+  .auth-form input:focus {
+    outline: none;
+    border-color: #171717;
+  }
+  .pw-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .pw-wrap input {
+    padding-right: 56px;
+  }
+  .pw-toggle {
+    position: absolute;
+    right: 6px;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    background: transparent;
+    color: #525252;
+    font-size: 12px;
+  }
+  .pw-toggle:hover:not(:disabled) {
+    background: #f5f5f5;
+    color: #171717;
+  }
+  .auth-form button[type="submit"] {
+    height: 38px;
+    margin-top: 2px;
+  }
   .demo-hint {
-    margin-top: 16px;
-    padding-top: 12px;
+    margin-top: 20px;
+    padding-top: 14px;
     border-top: 1px solid #e5e5e5;
     font-size: 12px;
     color: #525252;
@@ -91,7 +205,7 @@
   .demo-hint summary { cursor: pointer; font-weight: 500; }
   .demo-quick {
     display: flex;
-    gap: 8px;
+    gap: 6px;
     margin-top: 8px;
     flex-wrap: wrap;
   }
@@ -428,7 +542,13 @@
     border-bottom: 1px solid #e5e5e5;
   }
   .hidden { display: none !important; }
-  @media (max-width: 820px) { .charts-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 820px) {
+    .charts-grid { grid-template-columns: 1fr; }
+    .auth-card { grid-template-columns: 1fr; max-width: 440px; }
+    .auth-visual { border-right: 0; border-bottom: 1px solid #e5e5e5; padding: 24px; }
+    .auth-blueprint { display: none; }
+    .auth-pane { padding: 24px; }
+  }
   @media (max-width: 720px) {
     header { padding: 12px 16px; }
     main { padding: 16px 16px 32px; }
@@ -441,10 +561,17 @@
   }
 </style>
 
-<header>
+<header id="appHeader" class="hidden">
   <div class="bar">
-    <h1 class="brand">StudySpace</h1>
-    <div id="userBar" class="user-bar hidden">
+    <h1 class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="#171717"/>
+        <path d="M7 9.5h11v4.5H11.5v2H25v6.5H14V18h6.5v-2H7z" fill="#ffffff"/>
+        <rect x="21" y="9.5" width="4" height="4" rx="1" fill="#ffffff"/>
+      </svg>
+      <span>StudySpace</span>
+    </h1>
+    <div id="userBar" class="user-bar">
       <span><span id="userName" class="user-name"></span> · <span id="userMeta"></span></span>
       <button type="button" id="logoutBtn">Sign out</button>
     </div>
@@ -452,36 +579,64 @@
 </header>
 
 <main>
-  <!-- Login / Register -->
-  <section id="authSection" class="auth-wrap hidden">
-    <h2 id="authTitle">Sign in to StudySpace</h2>
-    <div class="auth-tabs" role="tablist">
-      <button type="button" id="tabLogin" aria-pressed="true">Sign in</button>
-      <button type="button" id="tabRegister" aria-pressed="false">Register</button>
-    </div>
-    <form id="authForm" class="auth-form">
-      <label class="field">Student / Staff ID
-        <input id="authId" type="text" required autocomplete="username" placeholder="S2026001">
-      </label>
-      <label class="field hidden" id="authNameWrap">Full name
-        <input id="authName" type="text" autocomplete="name" placeholder="Jordan Li">
-      </label>
-      <label class="field">Password
-        <input id="authPassword" type="password" required autocomplete="current-password" placeholder="••••••••">
-      </label>
-      <p id="authError" class="status-msg error" role="alert"></p>
-      <button type="submit" id="authSubmit" class="primary">Sign in</button>
-    </form>
-    <details class="demo-hint">
-      <summary>Demo credentials for evaluation</summary>
-      <p style="margin:6px 0 4px">Student: <code>S2026001</code> – <code>S2026010</code> / <code>study123</code></p>
-      <p style="margin:0 0 8px">Staff: <code>ADMIN01</code> / <code>admin123</code></p>
-      <div class="demo-quick">
-        <button type="button" data-fill-id="S2026001" data-fill-pw="study123">Alice (S2026001)</button>
-        <button type="button" data-fill-id="S2026002" data-fill-pw="study123">Ben (S2026002)</button>
-        <button type="button" data-fill-id="ADMIN01" data-fill-pw="admin123">Staff (ADMIN01)</button>
+  <!-- Split-pane Login / Register -->
+  <section id="authSection" class="auth-shell hidden">
+    <div class="auth-card">
+      <div class="auth-visual">
+        <div>
+          <div class="brand">
+            <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+              <rect width="32" height="32" rx="7" fill="#171717"/>
+              <path d="M7 9.5h11v4.5H11.5v2H25v6.5H14V18h6.5v-2H7z" fill="#ffffff"/>
+              <rect x="21" y="9.5" width="4" height="4" rx="1" fill="#ffffff"/>
+            </svg>
+            <span>StudySpace</span>
+          </div>
+          <p class="auth-tagline">Live campus rooms and individual seats, without the guesswork.</p>
+          <p class="auth-sub">Pick an open quiet desk directly on the floor map, or confirm a group room with your teammates.</p>
+        </div>
+        <canvas id="authBlueprint" class="auth-blueprint" width="340" height="164" aria-hidden="true"></canvas>
+        <div class="auth-metrics">
+          <div><strong>8</strong>Rooms</div>
+          <div><strong>Per seat</strong>Quiet zones</div>
+          <div><strong>Co-booked</strong>Group rooms</div>
+        </div>
       </div>
-    </details>
+
+      <div class="auth-pane">
+        <h2 id="authTitle">Sign in</h2>
+        <div class="auth-tabs" role="tablist">
+          <button type="button" id="tabLogin" aria-pressed="true">Sign in</button>
+          <button type="button" id="tabRegister" aria-pressed="false">Register</button>
+        </div>
+        <form id="authForm" class="auth-form">
+          <label class="field">Student / Staff ID
+            <input id="authId" type="text" required autocomplete="username" placeholder="S2026001">
+          </label>
+          <label class="field hidden" id="authNameWrap">Full name
+            <input id="authName" type="text" autocomplete="name" placeholder="Jordan Li">
+          </label>
+          <label class="field">Password
+            <div class="pw-wrap">
+              <input id="authPassword" type="password" required autocomplete="current-password" placeholder="Enter password">
+              <button type="button" id="pwToggle" class="pw-toggle" aria-label="Show password">Show</button>
+            </div>
+          </label>
+          <p id="authError" class="status-msg error" role="alert"></p>
+          <button type="submit" id="authSubmit" class="primary">Sign in</button>
+        </form>
+        <details class="demo-hint">
+          <summary>Evaluation accounts</summary>
+          <p style="margin:6px 0 4px">Students: <code>S2026001</code> – <code>S2026010</code> / <code>study123</code></p>
+          <p style="margin:0 0 8px">Staff: <code>ADMIN01</code> / <code>admin123</code></p>
+          <div class="demo-quick">
+            <button type="button" data-fill-id="S2026001" data-fill-pw="study123">Alice</button>
+            <button type="button" data-fill-id="S2026002" data-fill-pw="study123">Ben</button>
+            <button type="button" data-fill-id="ADMIN01" data-fill-pw="admin123">Staff</button>
+          </div>
+        </details>
+      </div>
+    </div>
   </section>
 
   <!-- Main authenticated workspace -->
@@ -974,10 +1129,33 @@ function drawRoomPlan(room) {
     }));
     actBox.append(box);
   } else if (room.can_join) {
-    actBox.append(makeButton('Join waitlist', true, async () => {
-      const res = await api('/api/waitlist/' + room.slot_id, 'POST');
-      return res.already_queued ? 'Already in waitlist.' : 'Joined waitlist.';
-    }));
+    if (!isQuiet) {
+      const minParty = room.min_party || Math.max(2, Math.ceil((Number(room.seats) || 4) / 2));
+      const reqMates = minParty - 1;
+      const sampleIds = Array.from({ length: reqMates }, (_, i) => 'S20260' + String(i + 7).padStart(2, '0')).join(', ');
+      const box = document.createElement('div');
+      box.className = 'co-booker-box';
+      const lbl = document.createElement('label');
+      lbl.className = 'field';
+      lbl.textContent = `Waitlist co-booker IDs (need ${reqMates}+ peers for ${minParty}/${room.seats})`;
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.id = 'waitlistCoBookerInput';
+      inp.placeholder = sampleIds;
+      lbl.append(inp);
+      box.append(lbl);
+      box.append(makeButton('Join waitlist', true, async () => {
+        const mates = inp.value.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+        const res = await api('/api/waitlist/' + room.slot_id, 'POST', { co_bookers: mates });
+        return res.already_queued ? 'Already in waitlist.' : 'Joined waitlist.';
+      }));
+      actBox.append(box);
+    } else {
+      actBox.append(makeButton('Join waitlist', true, async () => {
+        const res = await api('/api/waitlist/' + room.slot_id, 'POST');
+        return res.already_queued ? 'Already in waitlist.' : 'Joined waitlist.';
+      }));
+    }
   } else if (room.can_cancel && room.booking_id) {
     actBox.append(makeButton('Cancel reservation', false, async () => {
       const res = await api('/api/cancel/' + room.booking_id, 'POST');
@@ -1268,8 +1446,10 @@ function renderList(container, rows, mode) {
 
   if (mode === 'history') {
     const usedOnDay = rows.filter(
-      r => r.kind === 'booking' && r.day === dayEl.value
-        && (r.status === 'pending' || r.status === 'active' || r.status === 'checked_in')
+      r => r.day === dayEl.value && (
+        (r.kind === 'booking' && (r.status === 'pending' || r.status === 'active' || r.status === 'checked_in'))
+        || (r.kind === 'invitation' && r.status === 'confirmed')
+      )
     ).length;
     $('#quotaBar').textContent = isAdmin
       ? 'Staff account (booking disabled)'
@@ -1407,10 +1587,23 @@ function renderList(container, rows, mode) {
     } else {
       meta.textContent = row.zone + ' · ' + row.seats + ' seats · ' + row.waiting + ' waiting';
       if (!isAdmin && row.action === 'join') {
-        actions.append(makeButton('Join', false, async () => {
-          const res = await api('/api/waitlist/' + row.id, 'POST');
-          return res.already_queued ? 'Already in waitlist.' : 'Joined waitlist.';
-        }));
+        if (row.room_type === 'group') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Join waitlist';
+          btn.onclick = () => {
+            selectedRoom = toPreviewRoom(row);
+            drawRoomPlan(selectedRoom);
+            const inp = $('#waitlistCoBookerInput');
+            if (inp) inp.focus();
+          };
+          actions.append(btn);
+        } else {
+          actions.append(makeButton('Join', false, async () => {
+            const res = await api('/api/waitlist/' + row.id, 'POST');
+            return res.already_queued ? 'Already in waitlist.' : 'Joined waitlist.';
+          }));
+        }
       } else if (row.action === 'held') {
         meta.textContent += ' · Yours';
       } else if (row.action === 'queued') {
@@ -1663,14 +1856,89 @@ function syncNav() {
   }
 }
 
+function drawAuthBlueprint() {
+  const cv = $('#authBlueprint');
+  if (!cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || 340;
+  const h = 164;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  // Left half: Quiet room (per-seat)
+  const pad = 14, mid = w / 2 - 4;
+  ctx.strokeStyle = '#171717';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(pad, pad + 12, mid - pad - 6, h - pad * 2 - 14);
+  ctx.fillStyle = '#525252';
+  ctx.font = '600 10px system-ui, sans-serif';
+  ctx.fillText('QUIET · PER SEAT', pad, pad + 6);
+  const qSeats = [
+    [0, 0, '#166534', '#dcfce7'],
+    [1, 0, '#dc2626', '#fee2e2'],
+    [0, 1, '#404040', '#f5f5f5'],
+    [1, 1, '#404040', '#f5f5f5']
+  ];
+  qSeats.forEach(([c, r, st, bg]) => {
+    const dx = pad + 14 + c * 62;
+    const dy = pad + 28 + r * 52;
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = st;
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(dx, dy, 38, 16);
+    ctx.strokeRect(dx, dy, 38, 16);
+    ctx.fillStyle = st === '#404040' ? '#ffffff' : st;
+    ctx.beginPath();
+    ctx.roundRect(dx + 13, dy + 21, 12, 9, 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  // Right half: Group room (whole room with confirmed seats)
+  const rx = mid + 8;
+  const rw = w - rx - pad;
+  ctx.fillStyle = '#f0fdf4';
+  ctx.strokeStyle = '#166534';
+  ctx.lineWidth = 1.4;
+  ctx.fillRect(rx, pad + 12, rw, h - pad * 2 - 14);
+  ctx.strokeRect(rx, pad + 12, rw, h - pad * 2 - 14);
+  ctx.fillStyle = '#166534';
+  ctx.fillText('GROUP · 4/6 CONFIRMED', rx, pad + 6);
+
+  const tx = rx + 22, ty = pad + 56, tw = rw - 44, th = 36;
+  ctx.fillStyle = '#dcfce7';
+  ctx.strokeStyle = '#166534';
+  ctx.beginPath();
+  ctx.roundRect(tx, ty, tw, th, 5);
+  ctx.fill();
+  ctx.stroke();
+  for (let i = 0; i < 6; i++) {
+    const top = i < 3;
+    const idx = i % 3;
+    const cx = tx + ((idx + 0.5) / 3) * tw;
+    const cy = top ? ty - 11 : ty + th + 3;
+    const filled = i < 4;
+    ctx.fillStyle = filled ? '#166534' : '#ffffff';
+    ctx.strokeStyle = '#166534';
+    ctx.beginPath();
+    ctx.roundRect(cx - 6, cy, 12, 8, 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
 function showAuth(errorMsg = '') {
   currentUser = null;
   selectedRoom = null;
   selectedSeatNo = null;
+  $('#appHeader').classList.add('hidden');
   authSection.classList.remove('hidden');
   appSection.classList.add('hidden');
-  userBar.classList.add('hidden');
   $('#authError').textContent = errorMsg;
+  requestAnimationFrame(drawAuthBlueprint);
 }
 
 function showApp(user) {
@@ -1679,9 +1947,9 @@ function showApp(user) {
   selectedSeatNo = null;
   $('#userName').textContent = user.name;
   $('#userMeta').textContent = user.role === 'admin' ? user.student_no + ' (Staff)' : user.student_no;
+  $('#appHeader').classList.remove('hidden');
   authSection.classList.add('hidden');
   appSection.classList.remove('hidden');
-  userBar.classList.remove('hidden');
   view = user.role === 'admin' ? 'admin' : 'floorplan';
   syncNav();
   setStatus('');
@@ -1693,12 +1961,19 @@ function setAuthMode(mode) {
   authMode = mode;
   $('#tabLogin').setAttribute('aria-pressed', String(mode === 'login'));
   $('#tabRegister').setAttribute('aria-pressed', String(mode === 'register'));
-  $('#authTitle').textContent = mode === 'login' ? 'Sign in to StudySpace' : 'Create student account';
+  $('#authTitle').textContent = mode === 'login' ? 'Sign in' : 'Create student account';
   $('#authSubmit').textContent = mode === 'login' ? 'Sign in' : 'Create account';
   $('#authNameWrap').classList.toggle('hidden', mode !== 'register');
   $('#authName').required = mode === 'register';
   $('#authError').textContent = '';
 }
+
+$('#pwToggle').onclick = () => {
+  const inp = $('#authPassword');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  $('#pwToggle').textContent = show ? 'Hide' : 'Show';
+};
 
 $('#tabLogin').onclick = () => setAuthMode('login');
 $('#tabRegister').onclick = () => setAuthMode('register');

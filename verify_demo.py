@@ -143,39 +143,45 @@ with TemporaryDirectory() as directory:
         st, conf2 = c5.call(f"invitations/{grp_bid}/confirm", "POST")
         assert st == 200 and conf2["activated"] is True
 
-        # 4. Group room (Maple 8 seats -> min 4 = host + 3 peers) decline releases room and promotes FIFO waiter
+        # 4. Group room (Maple 8 seats -> min 4 = host + 3 peers) waitlist ALSO enforces co-bookers;
+        #    decline releases room and promotes FIFO waiter to PENDING (with invitations, never bypassing verification!)
         st, grp2 = c6.call(f"reserve/{s_g3_09}", "POST", {"co_bookers": ["S2026007", "S2026008", "S2026009"]})
         assert st == 200 and grp2["status"] == "pending"
         grp2_bid = grp2["booking_ids"][0]
-        # c10 (no conflict at 09:00) joins waitlist for Maple 09:00
-        assert c10.call(f"waitlist/{s_g3_09}", "POST")[0] == 200
-        # c7 declines invitation -> Maple 09:00 cancels & promotes c10!
+        # Register 3 fresh students so c10 has valid co-bookers for Maple waitlist
+        c11, c12, c13 = Client(base), Client(base), Client(base)
+        for cli, sno, nm in [
+            (c11, "S2026011", "Kevin"), (c12, "S2026012", "Luna"), (c13, "S2026013", "Mason")
+        ]:
+            assert cli.call("auth/register", "POST", {"student_no": sno, "name": nm, "password": "password99"})[0] == 201
+        # Joining group waitlist without enough co-bookers must be rejected (409)
+        assert c10.call(f"waitlist/{s_g3_09}", "POST", {})[0] == 409
+        assert c10.call(f"waitlist/{s_g3_09}", "POST", {"co_bookers": ["S2026011", "S2026012", "S2026013"]})[0] == 200
+        # c7 declines invitation -> Maple 09:00 cancels & promotes c10 into PENDING with peer invitations
         st, dec = c7.call(f"invitations/{grp2_bid}/decline", "POST")
-        assert st == 200 and dec["promoted_student_id"] == 10
-        assert any(r["status"] == "active" for r in c10.call("bookings")[1])
+        assert st == 200 and dec["cancelled"] is True and dec["promoted_student_id"] == 10
+        c10_row = next(r for r in c10.call("bookings")[1] if r["kind"] == "booking" and r["status"] == "pending")
+        c10_bid = c10_row["id"]
+        # Confirm by all 3 co-bookers activates Maple 09:00
+        assert c11.call(f"invitations/{c10_bid}/confirm", "POST")[0] == 200
+        assert c12.call(f"invitations/{c10_bid}/confirm", "POST")[0] == 200
+        st, act = c13.call(f"invitations/{c10_bid}/confirm", "POST")
+        assert st == 200 and act["activated"] is True
 
-        # 5. Atomic rollback on injected promotion failure
-        c10_bid = next(r["id"] for r in c10.call("bookings")[1] if r["status"] == "active")
-        c11 = Client(base)
-        assert c11.call("auth/register", "POST", {"student_no": "S2026011", "name": "Kevin", "password": "password11"})[0] == 201
-        assert c11.call(f"waitlist/{s_g3_09}", "POST")[0] == 200
+        # 5. Atomic rollback on injected promotion failure + BEFORE UPDATE granularity trigger
+        c14 = Client(base)
+        assert c14.call("auth/register", "POST", {"student_no": "S2026014", "name": "Nora", "password": "password14"})[0] == 201
+        # c14 joins Cedar quiet room? Use Juniper 13:00 group waitlist rollback test below; here verify BEFORE UPDATE granularity trigger
         with closing(app.connect()) as db:
-            db.execute(
-                """CREATE TRIGGER force_failure BEFORE INSERT ON booking
-                   WHEN NEW.student_id = (SELECT id FROM student WHERE student_no = 'S2026011')
-                   BEGIN SELECT RAISE(ABORT, 'test fault'); END"""
-            )
             try:
                 with db:
-                    app.mutate(db, "cancel", c10_bid, {"id": 10, "role": "student", "student_no": "S2026010"})
-            except sqlite3.IntegrityError:
-                pass
+                    db.execute("UPDATE booking SET seat_id = ? WHERE id = ?", (first_seat_id, grp_bid))
+            except sqlite3.IntegrityError as exc:
+                assert "GROUP_ROOM_FORBIDS_SEAT_ID" in str(exc)
             else:
-                raise AssertionError("Expected injected failure rollback")
-            assert db.execute("SELECT status FROM booking WHERE id = ?", (c10_bid,)).fetchone()[0] == "active"
-            db.execute("DROP TRIGGER force_failure")
+                raise AssertionError("BEFORE UPDATE granularity trigger should block setting seat_id on group room")
 
-        # 6. Strict check-in / no-show time window
+        # 6. Strict check-in / no-show time window & co-booker waitlist promotion on no-show + rollback
         assert admin.call(f"checkin/{grp_bid}", "POST")[0] == 409
         assert admin.call(f"no_show/{grp_bid}", "POST")[0] == 409
         with closing(app.connect()) as db:
@@ -183,16 +189,34 @@ with TemporaryDirectory() as directory:
                 res = app.mutate(db, "checkin", grp_bid, {"id": 11, "role": "admin"}, clock=(tomorrow, 9))
             assert res["changed"] == 1
 
-        # Group booking at 13:00 (Juniper 6 seats -> 3 members) -> staff marks no-show at 13:00 -> promotes waiter
-        st, grp3 = c3.call(f"reserve/{s_g2_13}", "POST", {"co_bookers": ["S2026004", "S2026005"]})
+        # Group booking at 13:00 (Juniper 6 seats -> 3 members, invite 3 peers -> activates as soon as 2 confirm!)
+        st, grp3 = c3.call(f"reserve/{s_g2_13}", "POST", {"co_bookers": ["S2026004", "S2026005", "S2026006"]})
         g3_bid = grp3["booking_ids"][0]
-        assert c4.call(f"invitations/{g3_bid}/confirm", "POST")[0] == 200
-        assert c5.call(f"invitations/{g3_bid}/confirm", "POST")[0] == 200
-        assert c6.call(f"waitlist/{s_g2_13}", "POST")[0] == 200
+        assert c4.call(f"invitations/{g3_bid}/confirm", "POST")[1]["activated"] is False
+        assert c5.call(f"invitations/{g3_bid}/confirm", "POST")[1]["activated"] is True  # 3/6 reached -> active immediately!
+        # c7 joins waitlist with valid co-bookers (c8, c9)
+        assert c7.call(f"waitlist/{s_g2_13}", "POST", {"co_bookers": ["S2026008", "S2026009"]})[0] == 200
+        # Inject failure during no_show promotion -> atomic rollback keeps g3_bid active
+        with closing(app.connect()) as db:
+            db.execute(
+                """CREATE TRIGGER force_failure BEFORE INSERT ON booking
+                   WHEN NEW.student_id = 7
+                   BEGIN SELECT RAISE(ABORT, 'test fault'); END"""
+            )
+            try:
+                with db:
+                    app.mutate(db, "no_show", g3_bid, {"id": 11, "role": "admin"}, clock=(tomorrow, 13))
+            except sqlite3.IntegrityError:
+                pass
+            else:
+                raise AssertionError("Expected injected failure rollback")
+            assert db.execute("SELECT status FROM booking WHERE id = ?", (g3_bid,)).fetchone()[0] == "active"
+            db.execute("DROP TRIGGER force_failure")
+        # Real no_show at 13:00 promotes c7 to pending with invitations for c8, c9
         with closing(app.connect()) as db:
             with db:
                 res = app.mutate(db, "no_show", g3_bid, {"id": 11, "role": "admin"}, clock=(tomorrow, 13))
-            assert res["changed"] == 1 and res["promoted_student_id"] == 6
+            assert res["changed"] == 1 and res["promoted_student_id"] == 7
 
         # 7. Floorplan returns per-seat states for quiet rooms and group states for group rooms
         st, fp = winner.call(f"floorplan?day={tomorrow}&hour=9")

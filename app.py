@@ -216,8 +216,14 @@ def seed_demo_activity(db, clock=None):
                     "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')",
                     (cur.lastrowid, mid),
                 )
-            db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 4)", (sl_g,))
-            db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 5)", (sl_g,))
+            db.execute(
+                "INSERT INTO waitlist(slot_id, student_id, co_bookers) VALUES (?, 4, 'S2026008,S2026009')",
+                (sl_g,),
+            )
+            db.execute(
+                "INSERT INTO waitlist(slot_id, student_id, co_bookers) VALUES (?, 5, 'S2026009,S2026010')",
+                (sl_g,),
+            )
 
     # Tomorrow 10:00 showcase:
     # - Cedar (quiet 4 seats): Seat 1 = Alice (green), Seat 2 = Chloe (red), Seats 3 & 4 = open (white)
@@ -238,10 +244,12 @@ def seed_demo_activity(db, clock=None):
             "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, 2, 'active')",
             (sl_jun,),
         )
-        for mid in (3, 7):
+        for mid in (7, 8):
             db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')", (cur.lastrowid, mid))
-        db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 4)", (sl_jun,))
-        db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 5)", (sl_jun,))
+        db.execute(
+            "INSERT INTO waitlist(slot_id, student_id, co_bookers) VALUES (?, 6, 'S2026009,S2026010')",
+            (sl_jun,),
+        )
 
     # Tomorrow 11:00 Maple (8 seats -> min 4 members):
     # Frank (host) + Grace & Henry (already confirmed) + Alice (invited -> 1 click completes 4/8!)
@@ -255,10 +263,10 @@ def seed_demo_activity(db, clock=None):
             db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')", (cur.lastrowid, mid))
         db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, 1, 'invited')", (cur.lastrowid,))
 
-    # Additional afternoon / day+2 confirmed group bookings satisfying >= half capacity
+    # Additional afternoon / day+2 confirmed group bookings satisfying >= half capacity & <= 3h/day per student
     extra_group = [
         (3, tomorrow, 14, 3, (2, 7, 8)),            # Maple 8 seats -> 4 members
-        (3, tomorrow, 15, 3, (2, 7, 8)),            # Maple 8 seats -> 4 members
+        (3, tomorrow, 15, 3, (2, 9, 10)),           # Maple 8 seats -> 4 members
         (4, tomorrow, 14, 4, (5, 6, 9, 10, 1)),     # Willow 12 seats -> 6 members
         (6, day2, 14, 6, (1, 7, 8)),                # Birch 8 seats -> 4 members
         (8, day2, 15, 2, (3, 4, 5, 6, 7, 8, 9)),    # Oak 16 seats -> 8 members
@@ -278,9 +286,15 @@ def seed_demo_activity(db, clock=None):
     sl_w1 = slot_id(3, tomorrow, 14)
     sl_w2 = slot_id(4, tomorrow, 14)
     if sl_w1:
-        db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 2)", (sl_w1,))
+        db.execute(
+            "INSERT INTO waitlist(slot_id, student_id, co_bookers) VALUES (?, 2, 'S2026006,S2026009,S2026010')",
+            (sl_w1,),
+        )
     if sl_w2:
-        db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 6)", (sl_w2,))
+        db.execute(
+            "INSERT INTO waitlist(slot_id, student_id, co_bookers) VALUES (?, 6, 'S2026001,S2026002,S2026003,S2026007,S2026008')",
+            (sl_w2,),
+        )
 
 
 def initialize(seed_activity=True):
@@ -365,12 +379,67 @@ def _slot_is_in_progress(slot_row, today_str, current_hour):
     return slot_row["day"] == today_str and slot_row["hour"] == current_hour
 
 
+def _student_daily_used(db, sid: int, day_str: str) -> int:
+    """Count hours used on day_str across hosted bookings AND confirmed co-bookings."""
+    return db.execute(
+        """
+        SELECT count(*) FROM booking b JOIN slot s ON s.id = b.slot_id
+        WHERE b.status IN ('pending', 'active', 'checked_in')
+          AND s.day = ?
+          AND (
+            b.student_id = ?
+            OR EXISTS (
+              SELECT 1 FROM booking_member bm
+              WHERE bm.booking_id = b.id AND bm.student_id = ? AND bm.status = 'confirmed'
+            )
+          )
+        """,
+        (day_str, sid, sid),
+    ).fetchone()[0]
+
+
+def _validate_co_bookers(db, host_student_no: str, room_name: str, room_seats: int, target_slots, raw_mates):
+    """Validate half-capacity co-booker list and return list of peer student IDs."""
+    min_party = max(2, (room_seats + 1) // 2)
+    required_mates = min_party - 1
+    clean_nos = []
+    for code in (raw_mates or []):
+        norm = str(code).strip().upper()
+        if norm and norm not in clean_nos:
+            clean_nos.append(norm)
+    if host_student_no.upper() in clean_nos:
+        raise ValueError("Co-bookers must be other students, not yourself.")
+    if len(clean_nos) < required_mates:
+        raise ValueError(
+            f"{room_name} ({room_seats} seats) requires at least {min_party} members "
+            f"({required_mates} co-booker student IDs)."
+        )
+    mate_ids = []
+    for code in clean_nos:
+        m = db.execute(
+            "SELECT id, role FROM student WHERE upper(student_no) = ?",
+            (code,),
+        ).fetchone()
+        if m is None or m["role"] != "student":
+            raise ValueError(f"Co-booker student ID '{code}' not found.")
+        for sl in target_slots:
+            if _has_student_overlap(db, m["id"], sl["day"], sl["hour"]):
+                raise ValueError(f"Co-booker {code} already has a reservation at {sl['hour']:02d}:00.")
+        day_str = target_slots[0]["day"]
+        if _student_daily_used(db, m["id"], day_str) + len(target_slots) > DAILY_QUOTA:
+            raise ValueError(f"Co-booker {code} would exceed the {DAILY_QUOTA}-hour daily limit.")
+        mate_ids.append(m["id"])
+    return clean_nos, mate_ids
+
+
 def _promote_next_waiter(db, slot_id, seat_id=None, allow_current_hour=False, clock=None):
     """Promote the earliest eligible waiting student in FIFO order.
-    Works for both group rooms (seat_id=None) and released quiet seats (seat_id!=None)."""
+    - Quiet rooms (seat_id!=None): promotes directly to an active individual seat booking.
+    - Group rooms (seat_id=None): validates stored co-bookers (>= half capacity) and creates
+      a pending booking + co-booker invitations so group verification cannot be bypassed."""
     today_str, current_hour = now_clock() if clock is None else clock
     slot_row = db.execute(
-        "SELECT s.id, s.day, s.hour, r.is_active, r.room_type "
+        "SELECT s.id, s.day, s.hour, r.is_active, r.room_type, r.seats, r.name "
         "FROM slot s JOIN room r ON r.id = s.room_id WHERE s.id = ?",
         (slot_id,),
     ).fetchone()
@@ -383,28 +452,48 @@ def _promote_next_waiter(db, slot_id, seat_id=None, allow_current_hour=False, cl
         return None
 
     candidates = db.execute(
-        "SELECT id, student_id FROM waitlist "
-        "WHERE slot_id = ? AND status = 'waiting' ORDER BY id",
+        """
+        SELECT w.id, w.student_id, w.co_bookers, st.student_no
+        FROM waitlist w JOIN student st ON st.id = w.student_id
+        WHERE w.slot_id = ? AND w.status = 'waiting'
+        ORDER BY w.id
+        """,
         (slot_id,),
     ).fetchall()
     for entry in candidates:
         try:
             db.execute("SAVEPOINT promote_try")
-            db.execute(
-                "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, ?, ?, 'active')",
-                (slot_id, seat_id, entry["student_id"]),
-            )
+            if slot_row["room_type"] == "group":
+                raw = [x.strip() for x in (entry["co_bookers"] or "").split(",") if x.strip()]
+                _, mate_ids = _validate_co_bookers(
+                    db, entry["student_no"], slot_row["name"], slot_row["seats"], [slot_row], raw
+                )
+                cur = db.execute(
+                    "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, ?, 'pending')",
+                    (slot_id, entry["student_id"]),
+                )
+                bid = cur.lastrowid
+                for mid in mate_ids:
+                    db.execute(
+                        "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'invited')",
+                        (bid, mid),
+                    )
+            else:
+                db.execute(
+                    "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, ?, ?, 'active')",
+                    (slot_id, seat_id, entry["student_id"]),
+                )
             db.execute(
                 "UPDATE waitlist SET status = 'promoted', updated_at = datetime('now') WHERE id = ?",
                 (entry["id"],),
             )
             db.execute("RELEASE SAVEPOINT promote_try")
             return entry["student_id"]
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, ValueError) as exc:
             db.execute("ROLLBACK TO SAVEPOINT promote_try")
             db.execute("RELEASE SAVEPOINT promote_try")
             msg = str(exc)
-            if "STUDENT_TIME_CONFLICT" in msg or "DAILY_QUOTA_EXCEEDED" in msg:
+            if isinstance(exc, ValueError) or "STUDENT_TIME_CONFLICT" in msg or "DAILY_QUOTA_EXCEEDED" in msg:
                 db.execute(
                     "UPDATE waitlist SET status = 'skipped', updated_at = datetime('now') WHERE id = ?",
                     (entry["id"],),
@@ -453,13 +542,13 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
             raise PermissionError("Only invited students can confirm a group reservation.")
         row = db.execute(
             """
-            SELECT b.id, b.slot_id, b.status AS booking_status, s.day, s.hour, r.is_active
+            SELECT b.id, b.slot_id, b.status AS booking_status, s.day, s.hour, r.is_active, r.seats
             FROM booking_member bm
             JOIN booking b ON b.id = bm.booking_id
             JOIN slot s ON s.id = b.slot_id
             JOIN room r ON r.id = s.room_id
             WHERE bm.booking_id = ? AND bm.student_id = ? AND bm.status = 'invited'
-              AND b.status = 'pending'
+              AND b.status IN ('pending', 'active')
             """,
             (item, student_id),
         ).fetchone()
@@ -469,17 +558,20 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
             raise ValueError("This reservation can no longer be confirmed.")
         if _has_student_overlap(db, student_id, row["day"], row["hour"]):
             raise ValueError("You already have another reservation at this date and hour.")
+        if _student_daily_used(db, student_id, row["day"]) >= DAILY_QUOTA:
+            raise ValueError(f"Daily limit reached (maximum {DAILY_QUOTA} active hours per day).")
         db.execute(
             "UPDATE booking_member SET status = 'confirmed', updated_at = datetime('now') "
             "WHERE booking_id = ? AND student_id = ?",
             (item, student_id),
         )
-        remaining = db.execute(
-            "SELECT count(*) FROM booking_member WHERE booking_id = ? AND status != 'confirmed'",
+        confirmed_peers = db.execute(
+            "SELECT count(*) FROM booking_member WHERE booking_id = ? AND status = 'confirmed'",
             (item,),
         ).fetchone()[0]
+        min_party = max(2, (row["seats"] + 1) // 2)
         activated = False
-        if remaining == 0:
+        if row["booking_status"] == "pending" and (1 + confirmed_peers) >= min_party:
             db.execute("UPDATE booking SET status = 'active' WHERE id = ?", (item,))
             activated = True
         return {"changed": 1, "activated": activated}
@@ -489,11 +581,13 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
             raise PermissionError("Only invited students can decline a group reservation.")
         row = db.execute(
             """
-            SELECT b.id, b.slot_id, b.seat_id
+            SELECT b.id, b.slot_id, b.seat_id, b.status AS booking_status, r.seats
             FROM booking_member bm
             JOIN booking b ON b.id = bm.booking_id
+            JOIN slot s ON s.id = b.slot_id
+            JOIN room r ON r.id = s.room_id
             WHERE bm.booking_id = ? AND bm.student_id = ? AND bm.status = 'invited'
-              AND b.status = 'pending'
+              AND b.status IN ('pending', 'active')
             """,
             (item, student_id),
         ).fetchone()
@@ -504,14 +598,24 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
             "WHERE booking_id = ? AND student_id = ?",
             (item, student_id),
         )
-        db.execute(
-            "UPDATE booking SET status = 'cancelled', closed_at = datetime('now') WHERE id = ?",
+        # Cancel only if remaining host + confirmed + still-invited peers can no longer reach min_party
+        possible_peers = db.execute(
+            "SELECT count(*) FROM booking_member WHERE booking_id = ? AND status IN ('invited', 'confirmed')",
             (item,),
-        )
-        promoted = _promote_next_waiter(
-            db, row["slot_id"], seat_id=row["seat_id"], allow_current_hour=False, clock=(today_str, current_hour)
-        )
-        return {"changed": 1, "promoted_student_id": promoted}
+        ).fetchone()[0]
+        min_party = max(2, (row["seats"] + 1) // 2)
+        promoted = None
+        cancelled = False
+        if row["booking_status"] == "pending" and (1 + possible_peers) < min_party:
+            db.execute(
+                "UPDATE booking SET status = 'cancelled', closed_at = datetime('now') WHERE id = ?",
+                (item,),
+            )
+            cancelled = True
+            promoted = _promote_next_waiter(
+                db, row["slot_id"], seat_id=row["seat_id"], allow_current_hour=False, clock=(today_str, current_hour)
+            )
+        return {"changed": 1, "cancelled": cancelled, "promoted_student_id": promoted}
 
     if action == "checkin":
         if actor["role"] != "admin":
@@ -646,34 +750,9 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
             return {"changed": hours, "seat_no": chosen_seat_no, "status": "active"}
 
         # Group room reservation: requires total party >= half of room capacity (ceil(seats/2), min 2)
-        min_party = max(2, (slot_row["seats"] + 1) // 2)
-        required_mates = min_party - 1
-        raw_mates = co_bookers or []
-        clean_nos = []
-        for code in raw_mates:
-            norm = str(code).strip().upper()
-            if norm and norm not in clean_nos:
-                clean_nos.append(norm)
-        if actor["student_no"].upper() in clean_nos:
-            raise ValueError("Co-bookers must be other students, not yourself.")
-        if len(clean_nos) < required_mates:
-            raise ValueError(
-                f"{slot_row['name']} ({slot_row['seats']} seats) requires at least {min_party} members "
-                f"({required_mates} co-booker student IDs)."
-            )
-
-        mate_ids = []
-        for code in clean_nos:
-            m = db.execute(
-                "SELECT id, role FROM student WHERE upper(student_no) = ?",
-                (code,),
-            ).fetchone()
-            if m is None or m["role"] != "student":
-                raise ValueError(f"Co-booker student ID '{code}' not found.")
-            for sl in target_slots:
-                if _has_student_overlap(db, m["id"], sl["day"], sl["hour"]):
-                    raise ValueError(f"Co-booker {code} already has a reservation at {sl['hour']:02d}:00.")
-            mate_ids.append(m["id"])
+        _, mate_ids = _validate_co_bookers(
+            db, actor["student_no"], slot_row["name"], slot_row["seats"], target_slots, co_bookers
+        )
 
         booking_ids = []
         for sl in target_slots:
@@ -709,17 +788,18 @@ def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, cloc
             raise ValueError("You already have a reservation in this slot.")
         if _has_student_overlap(db, student_id, slot_row["day"], slot_row["hour"]):
             raise ValueError("You already have an active reservation at this date and hour.")
-        used_today = db.execute(
-            "SELECT count(*) FROM booking b JOIN slot s ON s.id = b.slot_id "
-            "WHERE b.student_id = ? AND b.status IN ('pending', 'active', 'checked_in') AND s.day = ?",
-            (student_id, slot_row["day"]),
-        ).fetchone()[0]
-        if used_today >= DAILY_QUOTA:
+        if _student_daily_used(db, student_id, slot_row["day"]) >= DAILY_QUOTA:
             raise ValueError(f"Daily limit reached (maximum {DAILY_QUOTA} active hours per day).")
+        co_str = None
+        if slot_row["room_type"] == "group":
+            clean_nos, _ = _validate_co_bookers(
+                db, actor["student_no"], slot_row["name"], slot_row["seats"], [slot_row], co_bookers
+            )
+            co_str = ",".join(clean_nos)
         inserted = db.execute(
-            "INSERT INTO waitlist(slot_id, student_id) VALUES (?, ?) "
+            "INSERT INTO waitlist(slot_id, student_id, co_bookers) VALUES (?, ?, ?) "
             "ON CONFLICT(slot_id, student_id) WHERE status = 'waiting' DO NOTHING",
-            (item, student_id),
+            (item, student_id, co_str),
         ).rowcount
         return {"changed": 1, "already_queued": inserted == 0}
 
@@ -950,11 +1030,8 @@ class Handler(BaseHTTPRequestHandler):
                             item["seat_states"] = []
                             item["min_party"] = max(2, (item["seats"] + 1) // 2)
                             confirmed_mates = sum(1 for m in members if m["status"] == "confirmed")
-                            active_mates = sum(1 for m in members if m["status"] in ("invited", "confirmed"))
-                            item["party_size"] = (
-                                (1 + confirmed_mates) if (bk and bk["status"] in ("active", "checked_in"))
-                                else (1 + active_mates) if bk else 0
-                            )
+                            # Only count confirmed members (host + confirmed peers) on chairs
+                            item["party_size"] = (1 + confirmed_mates) if bk else 0
                             item["booking_id"] = bk["id"] if bk and (bk["holder_id"] == actor["id"] or is_member) else None
                             item["booking_status"] = bk["status"] if bk else None
                             item["is_host"] = bool(bk and bk["holder_id"] == actor["id"])
@@ -1339,7 +1416,7 @@ class Handler(BaseHTTPRequestHandler):
                         db.execute(
                             "UPDATE waitlist SET status = 'withdrawn', updated_at = datetime('now') "
                             "WHERE status = 'waiting' AND slot_id IN ("
-                            "  SELECT id FROM slot WHERE room_id = ? AND (day > ? OR (day = ? AND hour > ?))"
+                            "  SELECT id FROM slot WHERE room_id = ? AND (day > ? OR (day = ? AND hour >= ?))"
                             ")",
                             (rid, today_str, today_str, current_hour),
                         )
@@ -1361,7 +1438,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise BadRequestError("Invalid record ID.")
 
                 co_bookers = None
-                if parts[1] == "reserve":
+                if parts[1] in {"reserve", "waitlist"}:
                     body = self.read_json_object()
                     if "seat_no" in body and body["seat_no"] is not None:
                         try:

@@ -11,7 +11,6 @@ CREATE TABLE IF NOT EXISTS room (
   is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))
 );
 
--- Individual bookable seats for quiet study rooms
 CREATE TABLE IF NOT EXISTS seat (
   id INTEGER PRIMARY KEY,
   room_id INTEGER NOT NULL REFERENCES room(id) ON DELETE CASCADE,
@@ -57,7 +56,6 @@ CREATE TABLE IF NOT EXISTS booking (
   closed_at TEXT
 );
 
--- Verified co-bookers required to confirm group room reservations
 CREATE TABLE IF NOT EXISTS booking_member (
   booking_id INTEGER NOT NULL REFERENCES booking(id) ON DELETE CASCADE,
   student_id INTEGER NOT NULL REFERENCES student(id),
@@ -71,13 +69,14 @@ CREATE TABLE IF NOT EXISTS waitlist (
   id INTEGER PRIMARY KEY,
   slot_id INTEGER NOT NULL REFERENCES slot(id),
   student_id INTEGER NOT NULL REFERENCES student(id),
+  co_bookers TEXT, -- Comma-separated co-booker student_nos for group room waitlists; NULL for quiet rooms
   status TEXT NOT NULL DEFAULT 'waiting'
     CHECK(status IN ('waiting', 'withdrawn', 'promoted', 'skipped')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Integrity partial unique indexes for both booking granularities
+-- Integrity partial unique indexes
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_room_booking
   ON booking(slot_id)
   WHERE seat_id IS NULL AND status IN ('pending', 'active', 'checked_in');
@@ -98,7 +97,7 @@ CREATE INDEX IF NOT EXISTS waitlist_fifo ON waitlist(slot_id, id) WHERE status =
 CREATE INDEX IF NOT EXISTS waitlist_student ON waitlist(student_id, id DESC);
 CREATE INDEX IF NOT EXISTS session_student ON user_session(student_id);
 
--- Enforce granularity match: quiet rooms require a seat belonging to that room; group rooms must have seat_id NULL
+-- Enforce granularity match on INSERT and UPDATE
 CREATE TRIGGER IF NOT EXISTS enforce_booking_granularity_insert
 BEFORE INSERT ON booking
 BEGIN
@@ -118,7 +117,26 @@ BEGIN
   END;
 END;
 
--- Prevent a student from holding two concurrent rooms/seats at the exact same (day, hour) on INSERT
+CREATE TRIGGER IF NOT EXISTS enforce_booking_granularity_update
+BEFORE UPDATE OF slot_id, seat_id ON booking
+BEGIN
+  SELECT CASE
+    WHEN (SELECT r.room_type FROM slot s JOIN room r ON r.id = s.room_id WHERE s.id = NEW.slot_id) = 'quiet'
+         AND (
+           NEW.seat_id IS NULL
+           OR NOT EXISTS (
+             SELECT 1 FROM seat st JOIN slot s ON s.room_id = st.room_id
+             WHERE st.id = NEW.seat_id AND s.id = NEW.slot_id
+           )
+         )
+    THEN RAISE(ABORT, 'QUIET_ROOM_REQUIRES_VALID_SEAT')
+    WHEN (SELECT r.room_type FROM slot s JOIN room r ON r.id = s.room_id WHERE s.id = NEW.slot_id) = 'group'
+         AND NEW.seat_id IS NOT NULL
+    THEN RAISE(ABORT, 'GROUP_ROOM_FORBIDS_SEAT_ID')
+  END;
+END;
+
+-- Prevent a student from holding or co-booking two concurrent slots at the exact same (day, hour)
 CREATE TRIGGER IF NOT EXISTS prevent_student_time_overlap
 BEFORE INSERT ON booking
 WHEN NEW.status IN ('pending', 'active', 'checked_in')
@@ -129,16 +147,21 @@ BEGIN
       FROM booking b
       JOIN slot s_old ON s_old.id = b.slot_id
       JOIN slot s_new ON s_new.id = NEW.slot_id
-      WHERE b.student_id = NEW.student_id
-        AND b.status IN ('pending', 'active', 'checked_in')
+      WHERE b.status IN ('pending', 'active', 'checked_in')
         AND s_old.day = s_new.day
         AND s_old.hour = s_new.hour
+        AND (
+          b.student_id = NEW.student_id
+          OR EXISTS (
+            SELECT 1 FROM booking_member bm
+            WHERE bm.booking_id = b.id AND bm.student_id = NEW.student_id AND bm.status = 'confirmed'
+          )
+        )
     )
     THEN RAISE(ABORT, 'STUDENT_TIME_CONFLICT')
   END;
 END;
 
--- Enforce time-overlap exclusion on UPDATE
 CREATE TRIGGER IF NOT EXISTS prevent_student_time_overlap_update
 BEFORE UPDATE OF status, slot_id, student_id ON booking
 WHEN NEW.status IN ('pending', 'active', 'checked_in')
@@ -150,16 +173,22 @@ BEGIN
       JOIN slot s_old ON s_old.id = b.slot_id
       JOIN slot s_new ON s_new.id = NEW.slot_id
       WHERE b.id != NEW.id
-        AND b.student_id = NEW.student_id
         AND b.status IN ('pending', 'active', 'checked_in')
         AND s_old.day = s_new.day
         AND s_old.hour = s_new.hour
+        AND (
+          b.student_id = NEW.student_id
+          OR EXISTS (
+            SELECT 1 FROM booking_member bm
+            WHERE bm.booking_id = b.id AND bm.student_id = NEW.student_id AND bm.status = 'confirmed'
+          )
+        )
     )
     THEN RAISE(ABORT, 'STUDENT_TIME_CONFLICT')
   END;
 END;
 
--- Enforce daily active/pending booking quota (max 3 hours per student per day) on INSERT
+-- Enforce daily active/pending booking quota (max 3 hours per student per day, including confirmed co-bookings)
 CREATE TRIGGER IF NOT EXISTS enforce_daily_quota
 BEFORE INSERT ON booking
 WHEN NEW.status IN ('pending', 'active', 'checked_in')
@@ -170,15 +199,20 @@ BEGIN
       FROM booking b
       JOIN slot s_old ON s_old.id = b.slot_id
       JOIN slot s_new ON s_new.id = NEW.slot_id
-      WHERE b.student_id = NEW.student_id
-        AND b.status IN ('pending', 'active', 'checked_in')
+      WHERE b.status IN ('pending', 'active', 'checked_in')
         AND s_old.day = s_new.day
+        AND (
+          b.student_id = NEW.student_id
+          OR EXISTS (
+            SELECT 1 FROM booking_member bm
+            WHERE bm.booking_id = b.id AND bm.student_id = NEW.student_id AND bm.status = 'confirmed'
+          )
+        )
     ) >= 3
     THEN RAISE(ABORT, 'DAILY_QUOTA_EXCEEDED')
   END;
 END;
 
--- Enforce daily quota on UPDATE
 CREATE TRIGGER IF NOT EXISTS enforce_daily_quota_update
 BEFORE UPDATE OF status, slot_id, student_id ON booking
 WHEN NEW.status IN ('pending', 'active', 'checked_in')
@@ -190,9 +224,15 @@ BEGIN
       JOIN slot s_old ON s_old.id = b.slot_id
       JOIN slot s_new ON s_new.id = NEW.slot_id
       WHERE b.id != NEW.id
-        AND b.student_id = NEW.student_id
         AND b.status IN ('pending', 'active', 'checked_in')
         AND s_old.day = s_new.day
+        AND (
+          b.student_id = NEW.student_id
+          OR EXISTS (
+            SELECT 1 FROM booking_member bm
+            WHERE bm.booking_id = b.id AND bm.student_id = NEW.student_id AND bm.status = 'confirmed'
+          )
+        )
     ) >= 3
     THEN RAISE(ABORT, 'DAILY_QUOTA_EXCEEDED')
   END;
