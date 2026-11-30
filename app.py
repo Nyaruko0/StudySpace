@@ -933,6 +933,12 @@ class Handler(BaseHTTPRequestHandler):
                                 state = "available"
                             item["state"] = state
                             item["seat_states"] = []
+                            confirmed_mates = sum(1 for m in members if m["status"] == "confirmed")
+                            active_mates = sum(1 for m in members if m["status"] in ("invited", "confirmed"))
+                            item["party_size"] = (
+                                (1 + confirmed_mates) if (bk and bk["status"] in ("active", "checked_in"))
+                                else (1 + active_mates) if bk else 0
+                            )
                             item["booking_id"] = bk["id"] if bk and (bk["holder_id"] == actor["id"] or is_member) else None
                             item["booking_status"] = bk["status"] if bk else None
                             item["is_host"] = bool(bk and bk["holder_id"] == actor["id"])

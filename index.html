@@ -783,9 +783,12 @@ function drawSeatsCanvas(canvas, room, heightPx, compact = false, activeSeatNo =
     }
   } else {
     const pal = seatPalette(state, false);
+    const emptyGroupPal = { fill: '#ffffff', stroke: pal.stroke, dot: null };
+    const partySize = Number(room.party_size) || 0;
     const tables = seats > 10 ? 2 : 1;
     const seatsPerTable = Math.ceil(seats / tables);
     let remaining = seats;
+    let chairIndex = 0;
     for (let t = 0; t < tables; t++) {
       const count = Math.min(seatsPerTable, remaining);
       remaining -= count;
@@ -812,11 +815,15 @@ function drawSeatsCanvas(canvas, room, heightPx, compact = false, activeSeatNo =
       const chairOffset = compact ? 6.5 : 11;
       for (let i = 0; i < topCount; i++) {
         const cx = tx + ((i + 0.5) / topCount) * tw;
-        drawChair(cx, ty - chairOffset, 0, pal);
+        const cPal = (partySize > 0 && chairIndex >= partySize) ? emptyGroupPal : pal;
+        drawChair(cx, ty - chairOffset, 0, cPal);
+        chairIndex++;
       }
       for (let i = 0; i < botCount; i++) {
         const cx = tx + ((i + 0.5) / botCount) * tw;
-        drawChair(cx, ty + th + chairOffset, Math.PI, pal);
+        const cPal = (partySize > 0 && chairIndex >= partySize) ? emptyGroupPal : pal;
+        drawChair(cx, ty + th + chairOffset, Math.PI, cPal);
+        chairIndex++;
       }
     }
   }
@@ -866,13 +873,14 @@ function drawRoomPlan(room) {
       statusText = 'Quiet · per-seat booking';
     }
   } else {
+    const partyTxt = room.party_size ? ` (${room.party_size}/${room.seats} members)` : '';
     statusText = {
       available: 'Open (whole room)',
-      pending: 'Pending co-booker confirmation',
+      pending: 'Pending co-booker' + partyTxt,
       occupied: (room.booking_status === 'checked_in' ? 'Checked in' : 'Occupied')
-        + (room.waiting ? ' · ' + room.waiting + ' waiting' : ''),
-      queued: 'Occupied · You are queued',
-      yours: room.booking_status === 'checked_in' ? 'Your group (checked in)' : 'Confirmed group booking',
+        + partyTxt + (room.waiting ? ' · ' + room.waiting + ' waiting' : ''),
+      queued: 'Occupied' + partyTxt + ' · You are queued',
+      yours: (room.booking_status === 'checked_in' ? 'Your group (checked in)' : 'Confirmed group') + partyTxt,
       maintenance: 'Under maintenance',
       past: 'Slot ended'
     }[room.state || 'available'];
