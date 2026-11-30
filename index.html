@@ -541,6 +541,31 @@
     padding-bottom: 12px;
     border-bottom: 1px solid #e5e5e5;
   }
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .panel-head h2 { margin: 0; }
+  .mini-btn {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .past-drawer {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #e5e5e5;
+  }
+  .past-drawer summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    color: #525252;
+    user-select: none;
+  }
   .hidden { display: none !important; }
   @media (max-width: 820px) {
     .charts-grid { grid-template-columns: 1fr; }
@@ -697,7 +722,13 @@
           <div id="layoutActions" style="margin-top:10px"></div>
         </section>
         <section class="panel">
-          <h2>Your activity</h2>
+          <div class="panel-head">
+            <h2>Your activity</h2>
+            <div class="row-actions">
+              <button type="button" id="refreshActivityBtn" class="mini-btn">Refresh</button>
+              <button type="button" id="clearClosedBtn" class="mini-btn hidden">Clear closed</button>
+            </div>
+          </div>
           <div id="quotaBar" class="row-meta" style="margin-bottom:8px"></div>
           <div id="bookings"></div>
         </section>
@@ -728,6 +759,8 @@ let requestId = 0;
 let selectedRoom = null;
 let selectedSeatNo = null;
 let detailHitboxes = [];
+let dismissedPastKeys = new Set();
+let lastPastRows = [];
 
 function localIso(offsetDays = 0) {
   const d = new Date();
@@ -1429,6 +1462,8 @@ function renderList(container, rows, mode) {
       $('#quotaBar').textContent = isAdmin
         ? 'Staff account (booking disabled)'
         : dayEl.value + ' quota: 0 / 3 hours used';
+      $('#clearClosedBtn').classList.add('hidden');
+      lastPastRows = [];
     }
     const p = document.createElement('p');
     p.className = 'empty';
@@ -1461,7 +1496,67 @@ function renderList(container, rows, mode) {
         || (r.kind === 'invitation' && r.status === 'confirmed')
         || (r.kind === 'queue' && r.status === 'waiting')
     );
-    const pastRows = rows.filter(r => !inviteRows.includes(r) && !activeRows.includes(r));
+    const allPastRows = rows.filter(r => !inviteRows.includes(r) && !activeRows.includes(r));
+    const pastKey = r => `${r.kind}:${r.id}:${r.status}`;
+    lastPastRows = allPastRows;
+    const visiblePastRows = allPastRows.filter(r => !dismissedPastKeys.has(pastKey(r)));
+
+    const clearBtn = $('#clearClosedBtn');
+    if (allPastRows.length === 0) {
+      clearBtn.classList.add('hidden');
+    } else {
+      clearBtn.classList.remove('hidden');
+      clearBtn.textContent = visiblePastRows.length ? 'Clear closed' : 'Show history';
+    }
+
+    const buildRowEl = row => {
+      const item = document.createElement('div');
+      item.className = 'row';
+      const info = document.createElement('div');
+      info.className = 'row-info';
+      const title = document.createElement('div');
+      title.className = 'row-title';
+      const seatPart = row.seat_no ? ' · Seat #' + row.seat_no : '';
+      title.textContent = row.name + seatPart + '  ' + fmtHour(row.hour, 1);
+      const meta = document.createElement('div');
+      meta.className = 'row-meta';
+      if (row.kind === 'invitation') {
+        meta.textContent = `${row.day} · Group invite from ${row.host_name} · ${row.status}`;
+      } else {
+        const pos = row.position ? ' · Queue #' + row.position : '';
+        meta.textContent = row.day + ' · ' + row.status.replace('_', ' ') + pos;
+      }
+      const actions = document.createElement('div');
+      actions.className = 'row-actions';
+      const isFuture = row.day > todayIso || (row.day === todayIso && row.hour > nowHour);
+
+      if (row.kind === 'invitation' && row.status === 'invited') {
+        actions.append(makeButton('Confirm', true, async () => {
+          await api('/api/invitations/' + row.id + '/confirm', 'POST');
+          return 'Group booking confirmed.';
+        }));
+        actions.append(makeButton('Decline', false, async () => {
+          await api('/api/invitations/' + row.id + '/decline', 'POST');
+          return 'Invitation declined.';
+        }));
+      }
+      if (row.kind === 'booking' && (row.status === 'active' || row.status === 'pending') && isFuture) {
+        actions.append(makeButton('Cancel', false, async () => {
+          const res = await api('/api/cancel/' + row.id, 'POST');
+          return res.promoted_student_id ? 'Cancelled. Next waiter promoted.' : 'Reservation cancelled.';
+        }));
+      }
+      if (row.kind === 'queue' && row.status === 'waiting') {
+        actions.append(makeButton('Withdraw', false, async () => {
+          await api('/api/withdraw/' + row.id, 'POST');
+          return 'Removed from waitlist.';
+        }));
+      }
+      info.append(title, meta);
+      item.append(info);
+      if (actions.childNodes.length) item.append(actions);
+      return item;
+    };
 
     const appendGroup = (headingText, list) => {
       if (!list.length) return;
@@ -1470,59 +1565,26 @@ function renderList(container, rows, mode) {
         h.textContent = headingText;
         container.append(h);
       }
-      for (const row of list) {
-        const item = document.createElement('div');
-        item.className = 'row';
-        const info = document.createElement('div');
-        info.className = 'row-info';
-        const title = document.createElement('div');
-        title.className = 'row-title';
-        const seatPart = row.seat_no ? ' · Seat #' + row.seat_no : '';
-        title.textContent = row.name + seatPart + '  ' + fmtHour(row.hour, 1);
-        const meta = document.createElement('div');
-        meta.className = 'row-meta';
-        if (row.kind === 'invitation') {
-          meta.textContent = `${row.day} · Group invite from ${row.host_name} · ${row.status}`;
-        } else {
-          const pos = row.position ? ' · Queue #' + row.position : '';
-          meta.textContent = row.day + ' · ' + row.status.replace('_', ' ') + pos;
-        }
-        const actions = document.createElement('div');
-        actions.className = 'row-actions';
-        const isFuture = row.day > todayIso || (row.day === todayIso && row.hour > nowHour);
-
-        if (row.kind === 'invitation' && row.status === 'invited') {
-          actions.append(makeButton('Confirm', true, async () => {
-            await api('/api/invitations/' + row.id + '/confirm', 'POST');
-            return 'Group booking confirmed.';
-          }));
-          actions.append(makeButton('Decline', false, async () => {
-            await api('/api/invitations/' + row.id + '/decline', 'POST');
-            return 'Invitation declined.';
-          }));
-        }
-        if (row.kind === 'booking' && (row.status === 'active' || row.status === 'pending') && isFuture) {
-          actions.append(makeButton('Cancel', false, async () => {
-            const res = await api('/api/cancel/' + row.id, 'POST');
-            return res.promoted_student_id ? 'Cancelled. Next waiter promoted.' : 'Reservation cancelled.';
-          }));
-        }
-        if (row.kind === 'queue' && row.status === 'waiting') {
-          actions.append(makeButton('Withdraw', false, async () => {
-            await api('/api/withdraw/' + row.id, 'POST');
-            return 'Removed from waitlist.';
-          }));
-        }
-        info.append(title, meta);
-        item.append(info);
-        if (actions.childNodes.length) item.append(actions);
-        container.append(item);
-      }
+      for (const row of list) container.append(buildRowEl(row));
     };
 
     appendGroup('Group invitations', inviteRows);
     appendGroup(inviteRows.length ? 'Active bookings & queues' : '', activeRows);
-    appendGroup('Past / closed', pastRows);
+    if (!inviteRows.length && !activeRows.length) {
+      const p = document.createElement('p');
+      p.className = 'empty';
+      p.textContent = 'No active bookings or queues.';
+      container.append(p);
+    }
+    if (visiblePastRows.length) {
+      const drawer = document.createElement('details');
+      drawer.className = 'past-drawer';
+      const sum = document.createElement('summary');
+      sum.textContent = `Past / closed (${visiblePastRows.length})`;
+      drawer.append(sum);
+      for (const row of visiblePastRows) drawer.append(buildRowEl(row));
+      container.append(drawer);
+    }
     return;
   }
 
@@ -1934,6 +1996,8 @@ function showAuth(errorMsg = '') {
   currentUser = null;
   selectedRoom = null;
   selectedSeatNo = null;
+  dismissedPastKeys.clear();
+  lastPastRows = [];
   $('#appHeader').classList.add('hidden');
   authSection.classList.remove('hidden');
   appSection.classList.add('hidden');
@@ -1945,6 +2009,8 @@ function showApp(user) {
   currentUser = user;
   selectedRoom = null;
   selectedSeatNo = null;
+  dismissedPastKeys.clear();
+  lastPastRows = [];
   $('#userName').textContent = user.name;
   $('#userMeta').textContent = user.role === 'admin' ? user.student_no + ' (Staff)' : user.student_no;
   $('#appHeader').classList.remove('hidden');
@@ -2001,6 +2067,24 @@ $('#authForm').onsubmit = async e => {
   } catch (err) {
     $('#authError').textContent = err.message;
   }
+};
+
+$('#refreshActivityBtn').onclick = async () => {
+  setStatus('Activity refreshed.');
+  await refresh();
+};
+
+$('#clearClosedBtn').onclick = () => {
+  const pastKey = r => `${r.kind}:${r.id}:${r.status}`;
+  const hasVisible = lastPastRows.some(r => !dismissedPastKeys.has(pastKey(r)));
+  if (hasVisible) {
+    for (const r of lastPastRows) dismissedPastKeys.add(pastKey(r));
+    setStatus('Closed records hidden from view (audit history preserved).');
+  } else {
+    dismissedPastKeys.clear();
+    setStatus('Showing all closed records.');
+  }
+  refresh();
 };
 
 $('#logoutBtn').onclick = async () => {
