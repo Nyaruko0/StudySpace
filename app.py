@@ -19,9 +19,28 @@ SESSION_COOKIE = "studyspace_session"
 SESSION_TTL_HOURS = 24
 PBKDF2_ITERS = 120_000
 
+# Available slots: group rooms require whole-room availability across all consecutive hours;
+# quiet rooms require at least one individual seat free across all consecutive hours.
 AVAILABILITY = """
 SELECT s.id, s.day, s.hour, r.id AS room_id, r.name, r.zone, r.seats,
-       r.room_type, r.has_whiteboard, r.has_display
+       r.room_type, r.has_whiteboard, r.has_display,
+       CASE
+         WHEN r.room_type = 'group' THEN 1
+         ELSE (
+           SELECT count(*) FROM seat st
+           WHERE st.room_id = r.id
+             AND (
+               SELECT count(*) FROM slot s2
+               WHERE s2.room_id = r.id AND s2.day = s.day
+                 AND s2.hour >= s.hour AND s2.hour < s.hour + ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM booking b
+                   WHERE b.slot_id = s2.id AND b.seat_id = st.id
+                     AND b.status IN ('pending', 'active', 'checked_in')
+                 )
+             ) = ?
+         )
+       END AS free_units
 FROM slot s
 JOIN room r ON r.id = s.room_id
 WHERE s.day = ?
@@ -32,17 +51,32 @@ WHERE s.day = ?
   AND (? = 0 OR r.has_display = 1)
   AND (s.day > ? OR s.hour > ?)
   AND (
-    SELECT count(*)
-    FROM slot s2
-    WHERE s2.room_id = s.room_id
-      AND s2.day = s.day
-      AND s2.hour >= s.hour
-      AND s2.hour < s.hour + ?
-      AND NOT EXISTS (
-        SELECT 1 FROM booking b
-        WHERE b.slot_id = s2.id AND b.status IN ('active', 'checked_in')
-      )
-  ) = ?
+    (r.room_type = 'group' AND (
+      SELECT count(*) FROM slot s2
+      WHERE s2.room_id = s.room_id AND s2.day = s.day
+        AND s2.hour >= s.hour AND s2.hour < s.hour + ?
+        AND NOT EXISTS (
+          SELECT 1 FROM booking b
+          WHERE b.slot_id = s2.id AND b.seat_id IS NULL
+            AND b.status IN ('pending', 'active', 'checked_in')
+        )
+    ) = ?)
+    OR
+    (r.room_type = 'quiet' AND EXISTS (
+      SELECT 1 FROM seat st
+      WHERE st.room_id = r.id
+        AND (
+          SELECT count(*) FROM slot s2
+          WHERE s2.room_id = r.id AND s2.day = s.day
+            AND s2.hour >= s.hour AND s2.hour < s.hour + ?
+            AND NOT EXISTS (
+              SELECT 1 FROM booking b
+              WHERE b.slot_id = s2.id AND b.seat_id = st.id
+                AND b.status IN ('pending', 'active', 'checked_in')
+            )
+        ) = ?
+    ))
+  )
 ORDER BY s.hour, r.name
 """
 
@@ -54,7 +88,8 @@ JOIN room r ON r.id = s.room_id
 WHERE s.day = ? AND r.is_active = 1 AND r.seats >= ?
   AND NOT EXISTS (
     SELECT 1 FROM booking b
-    WHERE b.slot_id = s.id AND b.status IN ('active', 'checked_in')
+    WHERE b.slot_id = s.id AND b.seat_id IS NULL
+      AND b.status IN ('pending', 'active', 'checked_in')
   )
 ORDER BY s.hour, r.name
 """
@@ -96,6 +131,15 @@ def connect(path=None):
     return db
 
 
+def ensure_seats(db):
+    """Ensure individual seat rows exist for every quiet room."""
+    quiet_rooms = db.execute("SELECT id, seats FROM room WHERE room_type = 'quiet'").fetchall()
+    db.executemany(
+        "INSERT OR IGNORE INTO seat(room_id, seat_no) VALUES (?, ?)",
+        ((r["id"], seat_no) for r in quiet_rooms for seat_no in range(1, r["seats"] + 1)),
+    )
+
+
 def ensure_horizon(db, days_ahead=14):
     """Ensure slots exist for all rooms across [today - 2, today + days_ahead)."""
     today = date.today()
@@ -108,7 +152,7 @@ def ensure_horizon(db, days_ahead=14):
 
 
 def seed_demo_activity(db, clock=None):
-    """Populate realistic baseline bookings and waitlists on a fresh database."""
+    """Populate realistic baseline bookings (quiet individual seats + group co-booked rooms) and waitlists."""
     if db.execute("SELECT count(*) FROM booking").fetchone()[0] > 0:
         return
     today_str, current_hour = now_clock() if clock is None else clock
@@ -124,71 +168,113 @@ def seed_demo_activity(db, clock=None):
         ).fetchone()
         return row["id"] if row else None
 
-    # Historical records (yesterday: checked_in, cancelled, no_show)
+    def seat_id(room_id, seat_no):
+        row = db.execute(
+            "SELECT id FROM seat WHERE room_id = ? AND seat_no = ?",
+            (room_id, seat_no),
+        ).fetchone()
+        return row["id"] if row else None
+
+    # Historical records (yesterday)
     history = [
-        (1, yesterday, 10, 1, "checked_in"),
-        (2, yesterday, 10, 2, "checked_in"),
-        (3, yesterday, 14, 3, "no_show"),
-        (4, yesterday, 15, 4, "checked_in"),
-        (5, yesterday, 11, 5, "cancelled"),
-        (6, yesterday, 16, 6, "checked_in"),
+        (1, 1, yesterday, 10, 1, "checked_in"),
+        (2, None, yesterday, 10, 2, "checked_in"),
+        (3, None, yesterday, 14, 3, "no_show"),
+        (4, None, yesterday, 15, 4, "checked_in"),
+        (5, 2, yesterday, 11, 5, "cancelled"),
+        (6, None, yesterday, 16, 6, "checked_in"),
     ]
-    for rid, d, hr, sid, st in history:
+    for rid, sno, d, hr, sid, st in history:
         sl = slot_id(rid, d, hr)
+        se = seat_id(rid, sno) if sno is not None else None
         if sl:
             db.execute(
-                "INSERT INTO booking(slot_id, student_id, status, checked_in_at, closed_at) "
-                "VALUES (?, ?, ?, CASE WHEN ? = 'checked_in' THEN datetime('now', '-1 day') END, "
+                "INSERT INTO booking(slot_id, seat_id, student_id, status, checked_in_at, closed_at) "
+                "VALUES (?, ?, ?, ?, CASE WHEN ? = 'checked_in' THEN datetime('now', '-1 day') END, "
                 "CASE WHEN ? IN ('cancelled', 'no_show') THEN datetime('now', '-1 day') END)",
-                (sl, sid, st, st, st),
+                (sl, se, sid, st, st, st),
             )
 
-    # In-progress slots for today (when within operating hours 09:00-19:59) so staff can verify live check-in / no-show
+    # Live in-progress bookings during operating hours (09:00-19:59) so staff can verify check-in / no-show
     if 9 <= current_hour <= 19:
-        for rid, sid in [(1, 1), (2, 2)]:
-            sl = slot_id(rid, today_str, current_hour)
-            if sl:
-                db.execute(
-                    "INSERT INTO booking(slot_id, student_id, status) VALUES (?, ?, 'active')",
-                    (sl, sid),
-                )
-        live_sl = slot_id(1, today_str, current_hour)
-        if live_sl:
-            db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 4)", (live_sl,))
-            db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 5)", (live_sl,))
-
-    # Upcoming bookings (tomorrow & day+2) + waitlist demand
-    upcoming = [
-        (1, tomorrow, 10, 1, "active"),
-        (2, tomorrow, 10, 2, "active"),
-        (3, tomorrow, 14, 3, "active"),
-        (3, tomorrow, 15, 3, "active"),
-        (4, tomorrow, 14, 4, "active"),
-        (5, day2, 11, 5, "active"),
-        (6, day2, 14, 6, "active"),
-        (8, day2, 15, 2, "active"),
-    ]
-    for rid, d, hr, sid, st in upcoming:
-        sl = slot_id(rid, d, hr)
-        if sl:
+        sl_q = slot_id(1, today_str, current_hour)
+        se_q = seat_id(1, 1)
+        if sl_q and se_q:
             db.execute(
-                "INSERT INTO booking(slot_id, student_id, status) VALUES (?, ?, ?)",
-                (sl, sid, st),
+                "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, ?, 1, 'active')",
+                (sl_q, se_q),
+            )
+        sl_g = slot_id(2, today_str, current_hour)
+        if sl_g:
+            cur = db.execute(
+                "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, 2, 'active')",
+                (sl_g,),
+            )
+            db.execute(
+                "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, 3, 'confirmed')",
+                (cur.lastrowid,),
+            )
+            db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 4)", (sl_g,))
+            db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 5)", (sl_g,))
+
+    # Tomorrow 10:00 showcase:
+    # - Cedar (quiet 4 seats): Seat 1 = Alice (green), Seat 2 = Chloe (red), Seats 3 & 4 = open (white)
+    # - Aspen (quiet 6 seats): Seat 1 = David (red), Seat 4 = Emma (red), Seats 2,3,5,6 = open (white)
+    # - Juniper (group 6 seats): Confirmed group booking by Ben + Chloe (red), with 2 waiters
+    # - Maple (group 8 seats): Pending group booking by Frank inviting Alice (amber -> Alice can Confirm/Decline!)
+    for rid, sno, sid in [(1, 1, 1), (1, 2, 3), (5, 1, 4), (5, 4, 5)]:
+        sl = slot_id(rid, tomorrow, 10)
+        se = seat_id(rid, sno)
+        if sl and se:
+            db.execute(
+                "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, ?, ?, 'active')",
+                (sl, se, sid),
             )
 
-    wait_entries = [
-        (1, tomorrow, 10, 4),
-        (1, tomorrow, 10, 5),
-        (3, tomorrow, 14, 2),
-        (4, tomorrow, 14, 6),
+    sl_jun = slot_id(2, tomorrow, 10)
+    if sl_jun:
+        cur = db.execute(
+            "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, 2, 'active')",
+            (sl_jun,),
+        )
+        db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, 3, 'confirmed')", (cur.lastrowid,))
+        db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 4)", (sl_jun,))
+        db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 5)", (sl_jun,))
+
+    sl_map_11 = slot_id(3, tomorrow, 11)
+    if sl_map_11:
+        cur = db.execute(
+            "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, 6, 'pending')",
+            (sl_map_11,),
+        )
+        # Invite Alice (student 1) at 11:00 so she can cleanly Confirm without colliding with Cedar 10:00
+        db.execute("INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, 1, 'invited')", (cur.lastrowid,))
+
+    # Additional afternoon / day+2 confirmed group & quiet bookings
+    extra_group = [
+        (3, tomorrow, 14, 3, 2),
+        (3, tomorrow, 15, 3, 2),
+        (4, tomorrow, 14, 4, 5),
+        (6, day2, 14, 6, 1),
+        (8, day2, 15, 2, 3),
     ]
-    for rid, d, hr, sid in wait_entries:
+    for rid, d, hr, host_id, mate_id in extra_group:
         sl = slot_id(rid, d, hr)
         if sl:
-            db.execute(
-                "INSERT INTO waitlist(slot_id, student_id) VALUES (?, ?)",
-                (sl, sid),
+            cur = db.execute(
+                "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, ?, 'active')",
+                (sl, host_id),
             )
+            db.execute(
+                "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'confirmed')",
+                (cur.lastrowid, mate_id),
+            )
+    sl_w1 = slot_id(3, tomorrow, 14)
+    sl_w2 = slot_id(4, tomorrow, 14)
+    if sl_w1:
+        db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 2)", (sl_w1,))
+    if sl_w2:
+        db.execute("INSERT INTO waitlist(slot_id, student_id) VALUES (?, 6)", (sl_w2,))
 
 
 def initialize(seed_activity=True):
@@ -208,6 +294,7 @@ def initialize(seed_activity=True):
                 (8, "Oak", "Library / L4", 16, "group", 1, 1),
             ],
         )
+        ensure_seats(db)
         if db.execute("SELECT count(*) FROM student").fetchone()[0] == 0:
             student_pw = hash_password("study123")
             admin_pw = hash_password("admin123")
@@ -268,13 +355,12 @@ def _slot_is_in_progress(slot_row, today_str, current_hour):
     return slot_row["day"] == today_str and slot_row["hour"] == current_hour
 
 
-def _promote_next_waiter(db, slot_id, allow_current_hour=False, clock=None):
+def _promote_next_waiter(db, slot_id, seat_id=None, allow_current_hour=False, clock=None):
     """Promote the earliest eligible waiting student in FIFO order.
-    Promotes only when the room is active and the slot is upcoming (or in-progress on no-show).
-    Skips waiters who already hold an overlapping slot or exceeded daily quota."""
+    Works for both group rooms (seat_id=None) and released quiet seats (seat_id!=None)."""
     today_str, current_hour = now_clock() if clock is None else clock
     slot_row = db.execute(
-        "SELECT s.id, s.day, s.hour, r.is_active "
+        "SELECT s.id, s.day, s.hour, r.is_active, r.room_type "
         "FROM slot s JOIN room r ON r.id = s.room_id WHERE s.id = ?",
         (slot_id,),
     ).fetchone()
@@ -295,8 +381,8 @@ def _promote_next_waiter(db, slot_id, allow_current_hour=False, clock=None):
         try:
             db.execute("SAVEPOINT promote_try")
             db.execute(
-                "INSERT INTO booking(slot_id, student_id) VALUES (?, ?)",
-                (slot_id, entry["student_id"]),
+                "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, ?, ?, 'active')",
+                (slot_id, seat_id, entry["student_id"]),
             )
             db.execute(
                 "UPDATE waitlist SET status = 'promoted', updated_at = datetime('now') WHERE id = ?",
@@ -318,7 +404,27 @@ def _promote_next_waiter(db, slot_id, allow_current_hour=False, clock=None):
     return None
 
 
-def mutate(db, action, item, actor, hours=1, clock=None):
+def _has_student_overlap(db, sid: int, day_str: str, hour: int) -> bool:
+    """True if student already holds or confirmed another room/seat at (day, hour)."""
+    row = db.execute(
+        """
+        SELECT 1 FROM booking b JOIN slot s ON s.id = b.slot_id
+        WHERE b.status IN ('pending', 'active', 'checked_in')
+          AND s.day = ? AND s.hour = ?
+          AND (
+            b.student_id = ?
+            OR EXISTS (
+              SELECT 1 FROM booking_member bm
+              WHERE bm.booking_id = b.id AND bm.student_id = ? AND bm.status = 'confirmed'
+            )
+          )
+        """,
+        (day_str, hour, sid, sid),
+    ).fetchone()
+    return row is not None
+
+
+def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, clock=None):
     """Execute a transactional write operation with BEGIN IMMEDIATE."""
     today_str, current_hour = now_clock() if clock is None else clock
     student_id = actor["id"]
@@ -331,6 +437,71 @@ def mutate(db, action, item, actor, hours=1, clock=None):
             (item, student_id),
         ).rowcount
         return {"changed": changed}
+
+    if action == "confirm_invite":
+        if actor["role"] != "student":
+            raise PermissionError("Only invited students can confirm a group reservation.")
+        row = db.execute(
+            """
+            SELECT b.id, b.slot_id, b.status AS booking_status, s.day, s.hour, r.is_active
+            FROM booking_member bm
+            JOIN booking b ON b.id = bm.booking_id
+            JOIN slot s ON s.id = b.slot_id
+            JOIN room r ON r.id = s.room_id
+            WHERE bm.booking_id = ? AND bm.student_id = ? AND bm.status = 'invited'
+              AND b.status = 'pending'
+            """,
+            (item, student_id),
+        ).fetchone()
+        if row is None:
+            return {"changed": 0}
+        if not _slot_is_bookable(row, today_str, current_hour):
+            raise ValueError("This reservation can no longer be confirmed.")
+        if _has_student_overlap(db, student_id, row["day"], row["hour"]):
+            raise ValueError("You already have another reservation at this date and hour.")
+        db.execute(
+            "UPDATE booking_member SET status = 'confirmed', updated_at = datetime('now') "
+            "WHERE booking_id = ? AND student_id = ?",
+            (item, student_id),
+        )
+        remaining = db.execute(
+            "SELECT count(*) FROM booking_member WHERE booking_id = ? AND status != 'confirmed'",
+            (item,),
+        ).fetchone()[0]
+        activated = False
+        if remaining == 0:
+            db.execute("UPDATE booking SET status = 'active' WHERE id = ?", (item,))
+            activated = True
+        return {"changed": 1, "activated": activated}
+
+    if action == "decline_invite":
+        if actor["role"] != "student":
+            raise PermissionError("Only invited students can decline a group reservation.")
+        row = db.execute(
+            """
+            SELECT b.id, b.slot_id, b.seat_id
+            FROM booking_member bm
+            JOIN booking b ON b.id = bm.booking_id
+            WHERE bm.booking_id = ? AND bm.student_id = ? AND bm.status = 'invited'
+              AND b.status = 'pending'
+            """,
+            (item, student_id),
+        ).fetchone()
+        if row is None:
+            return {"changed": 0}
+        db.execute(
+            "UPDATE booking_member SET status = 'declined', updated_at = datetime('now') "
+            "WHERE booking_id = ? AND student_id = ?",
+            (item, student_id),
+        )
+        db.execute(
+            "UPDATE booking SET status = 'cancelled', closed_at = datetime('now') WHERE id = ?",
+            (item,),
+        )
+        promoted = _promote_next_waiter(
+            db, row["slot_id"], seat_id=row["seat_id"], allow_current_hour=False, clock=(today_str, current_hour)
+        )
+        return {"changed": 1, "promoted_student_id": promoted}
 
     if action == "checkin":
         if actor["role"] != "admin":
@@ -354,9 +525,9 @@ def mutate(db, action, item, actor, hours=1, clock=None):
 
     if action == "cancel":
         row = db.execute(
-            "SELECT b.id, b.slot_id, s.day, s.hour "
+            "SELECT b.id, b.slot_id, b.seat_id, s.day, s.hour "
             "FROM booking b JOIN slot s ON s.id = b.slot_id "
-            "WHERE b.id = ? AND b.student_id = ? AND b.status = 'active'",
+            "WHERE b.id = ? AND b.student_id = ? AND b.status IN ('pending', 'active')",
             (item, student_id),
         ).fetchone()
         if row is None:
@@ -367,14 +538,16 @@ def mutate(db, action, item, actor, hours=1, clock=None):
             "UPDATE booking SET status = 'cancelled', closed_at = datetime('now') WHERE id = ?",
             (item,),
         )
-        promoted = _promote_next_waiter(db, row["slot_id"], allow_current_hour=False, clock=(today_str, current_hour))
+        promoted = _promote_next_waiter(
+            db, row["slot_id"], seat_id=row["seat_id"], allow_current_hour=False, clock=(today_str, current_hour)
+        )
         return {"changed": 1, "promoted_student_id": promoted}
 
     if action == "no_show":
         if actor["role"] != "admin":
             raise PermissionError("Administrator privileges required.")
         row = db.execute(
-            "SELECT b.id, b.slot_id, s.day, s.hour "
+            "SELECT b.id, b.slot_id, b.seat_id, s.day, s.hour "
             "FROM booking b JOIN slot s ON s.id = b.slot_id "
             "WHERE b.id = ? AND b.status = 'active'",
             (item,),
@@ -389,11 +562,13 @@ def mutate(db, action, item, actor, hours=1, clock=None):
             "UPDATE booking SET status = 'no_show', closed_at = datetime('now') WHERE id = ?",
             (item,),
         )
-        promoted = _promote_next_waiter(db, row["slot_id"], allow_current_hour=True, clock=(today_str, current_hour))
+        promoted = _promote_next_waiter(
+            db, row["slot_id"], seat_id=row["seat_id"], allow_current_hour=True, clock=(today_str, current_hour)
+        )
         return {"changed": 1, "promoted_student_id": promoted}
 
     slot_row = db.execute(
-        "SELECT s.id, s.room_id, s.day, s.hour, r.is_active "
+        "SELECT s.id, s.room_id, s.day, s.hour, r.is_active, r.room_type, r.seats "
         "FROM slot s JOIN room r ON r.id = s.room_id WHERE s.id = ?",
         (item,),
     ).fetchone()
@@ -402,7 +577,7 @@ def mutate(db, action, item, actor, hours=1, clock=None):
 
     if action == "reserve":
         if actor["role"] != "student":
-            raise PermissionError("Switch to a student account to reserve a room.")
+            raise PermissionError("Switch to a student account to reserve a room or seat.")
         if not 1 <= hours <= MAX_BATCH_HOURS:
             raise ValueError(f"Reserve between 1 and {MAX_BATCH_HOURS} consecutive hours.")
         target_slots = db.execute(
@@ -414,35 +589,114 @@ def mutate(db, action, item, actor, hours=1, clock=None):
         ).fetchall()
         if len(target_slots) != hours:
             raise ValueError("Requested consecutive hours exceed daily operating schedule.")
+
+        if slot_row["room_type"] == "quiet":
+            # Individual seat booking in a quiet study room
+            if seat_no is not None:
+                seat_row = db.execute(
+                    "SELECT id, seat_no FROM seat WHERE room_id = ? AND seat_no = ?",
+                    (slot_row["room_id"], seat_no),
+                ).fetchone()
+                if seat_row is None:
+                    raise ValueError(f"Seat #{seat_no} does not exist in this room.")
+                chosen_seat_id = seat_row["id"]
+                chosen_seat_no = seat_row["seat_no"]
+            else:
+                # Auto-pick the first seat available across all consecutive hours
+                seat_row = db.execute(
+                    """
+                    SELECT st.id, st.seat_no FROM seat st
+                    WHERE st.room_id = ?
+                      AND NOT EXISTS (
+                        SELECT 1 FROM booking b
+                        JOIN slot s2 ON s2.id = b.slot_id
+                        WHERE b.seat_id = st.id
+                          AND b.status IN ('pending', 'active', 'checked_in')
+                          AND s2.room_id = ? AND s2.day = ?
+                          AND s2.hour >= ? AND s2.hour < ?
+                      )
+                    ORDER BY st.seat_no LIMIT 1
+                    """,
+                    (slot_row["room_id"], slot_row["room_id"], slot_row["day"], slot_row["hour"], slot_row["hour"] + hours),
+                ).fetchone()
+                if seat_row is None:
+                    raise ValueError("No single seat is free across all requested consecutive hours.")
+                chosen_seat_id = seat_row["id"]
+                chosen_seat_no = seat_row["seat_no"]
+
+            for sl in target_slots:
+                if not _slot_is_bookable(sl, today_str, current_hour):
+                    raise ValueError("One or more requested hours are unavailable.")
+                if _has_student_overlap(db, student_id, sl["day"], sl["hour"]):
+                    raise ValueError("You already hold or joined another room during this date and hour.")
+                db.execute(
+                    "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, ?, ?, 'active')",
+                    (sl["id"], chosen_seat_id, student_id),
+                )
+            return {"changed": hours, "seat_no": chosen_seat_no, "status": "active"}
+
+        # Group room reservation: requires at least 1 valid co-booker student ID for two-way verification
+        raw_mates = co_bookers or []
+        clean_nos = []
+        for code in raw_mates:
+            norm = str(code).strip().upper()
+            if norm and norm not in clean_nos:
+                clean_nos.append(norm)
+        if not clean_nos:
+            raise ValueError("Group rooms require at least one co-booker student ID (e.g. S2026002).")
+        if actor["student_no"].upper() in clean_nos:
+            raise ValueError("Co-booker must be another student, not yourself.")
+
+        mate_ids = []
+        for code in clean_nos:
+            m = db.execute(
+                "SELECT id, role FROM student WHERE upper(student_no) = ?",
+                (code,),
+            ).fetchone()
+            if m is None or m["role"] != "student":
+                raise ValueError(f"Co-booker student ID '{code}' not found.")
+            for sl in target_slots:
+                if _has_student_overlap(db, m["id"], sl["day"], sl["hour"]):
+                    raise ValueError(f"Co-booker {code} already has a reservation at {sl['hour']:02d}:00.")
+            mate_ids.append(m["id"])
+
+        booking_ids = []
         for sl in target_slots:
             if not _slot_is_bookable(sl, today_str, current_hour):
                 raise ValueError("One or more requested hours are unavailable.")
-            db.execute(
-                "INSERT INTO booking(slot_id, student_id) VALUES (?, ?)",
+            if _has_student_overlap(db, student_id, sl["day"], sl["hour"]):
+                raise ValueError("You already hold or joined another room during this date and hour.")
+            cur = db.execute(
+                "INSERT INTO booking(slot_id, seat_id, student_id, status) VALUES (?, NULL, ?, 'pending')",
                 (sl["id"], student_id),
             )
-        return {"changed": hours}
+            bid = cur.lastrowid
+            booking_ids.append(bid)
+            for mid in mate_ids:
+                db.execute(
+                    "INSERT INTO booking_member(booking_id, student_id, status) VALUES (?, ?, 'invited')",
+                    (bid, mid),
+                )
+        return {"changed": hours, "status": "pending", "booking_ids": booking_ids}
 
     if action == "waitlist":
         if actor["role"] != "student":
             raise PermissionError("Switch to a student account to join a waitlist.")
-        active = db.execute(
-            "SELECT student_id FROM booking WHERE slot_id = ? AND status IN ('active', 'checked_in')",
+        # Check if room/slot is actually full
+        cap = slot_row["seats"] if slot_row["room_type"] == "quiet" else 1
+        occ_rows = db.execute(
+            "SELECT student_id FROM booking WHERE slot_id = ? AND status IN ('pending', 'active', 'checked_in')",
             (item,),
-        ).fetchone()
-        if active is None or active["student_id"] == student_id:
-            raise ValueError("Join the waitlist only for a slot held by another student.")
-        overlap = db.execute(
-            "SELECT 1 FROM booking b JOIN slot s ON s.id = b.slot_id "
-            "WHERE b.student_id = ? AND b.status IN ('active', 'checked_in') "
-            "  AND s.day = ? AND s.hour = ?",
-            (student_id, slot_row["day"], slot_row["hour"]),
-        ).fetchone()
-        if overlap is not None:
+        ).fetchall()
+        if len(occ_rows) < cap:
+            raise ValueError("Open seats are still available in this slot; reserve directly instead.")
+        if any(r["student_id"] == student_id for r in occ_rows):
+            raise ValueError("You already have a reservation in this slot.")
+        if _has_student_overlap(db, student_id, slot_row["day"], slot_row["hour"]):
             raise ValueError("You already have an active reservation at this date and hour.")
         used_today = db.execute(
             "SELECT count(*) FROM booking b JOIN slot s ON s.id = b.slot_id "
-            "WHERE b.student_id = ? AND b.status IN ('active', 'checked_in') AND s.day = ?",
+            "WHERE b.student_id = ? AND b.status IN ('pending', 'active', 'checked_in') AND s.day = ?",
             (student_id, slot_row["day"]),
         ).fetchone()[0]
         if used_today >= DAILY_QUOTA:
@@ -460,11 +714,15 @@ def mutate(db, action, item, actor, hours=1, clock=None):
 def map_integrity_error(error):
     msg = str(error)
     if "STUDENT_TIME_CONFLICT" in msg:
-        return "You already hold another room during this date and hour."
+        return "You already hold another room or seat during this date and hour."
     if "DAILY_QUOTA_EXCEEDED" in msg:
         return f"Daily limit reached (maximum {DAILY_QUOTA} active hours per day)."
-    if "one_active_booking" in msg or "UNIQUE constraint failed: booking.slot_id" in msg:
-        return "This slot was already reserved."
+    if "QUIET_ROOM_REQUIRES_VALID_SEAT" in msg:
+        return "Quiet study rooms require selecting a valid seat number."
+    if "GROUP_ROOM_FORBIDS_SEAT_ID" in msg:
+        return "Group rooms are reserved as a whole room."
+    if "one_active_room_booking" in msg or "one_active_seat_booking" in msg or "UNIQUE constraint failed: booking" in msg:
+        return "This room or seat was already reserved."
     if "UNIQUE constraint failed: room.name" in msg:
         return "A room with this name already exists."
     if "UNIQUE constraint failed: student.student_no" in msg:
@@ -549,18 +807,17 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("Invalid floorplan parameters.")
                     day_iso = day.isoformat()
                     is_past = day_iso < today_str or (day_iso == today_str and hour <= current_hour)
+
                     rooms = db.execute(
                         """
                         SELECT r.id AS room_id, r.name, r.zone, r.seats, r.room_type,
                                r.has_whiteboard, r.has_display, r.is_active,
                                s.id AS slot_id, s.day, s.hour,
-                               b.id AS booking_id, b.student_id AS holder_id, b.status AS booking_status,
                                w.id AS my_waitlist_id,
                                (SELECT count(*) FROM waitlist w2
                                 WHERE w2.slot_id = s.id AND w2.status = 'waiting') AS waiting
                         FROM room r
                         LEFT JOIN slot s ON s.room_id = r.id AND s.day = ? AND s.hour = ?
-                        LEFT JOIN booking b ON b.slot_id = s.id AND b.status IN ('active', 'checked_in')
                         LEFT JOIN waitlist w ON w.slot_id = s.id AND w.student_id = ? AND w.status = 'waiting'
                         WHERE r.seats >= ?
                           AND (? = 'all' OR r.room_type = ?)
@@ -570,36 +827,139 @@ class Handler(BaseHTTPRequestHandler):
                         """,
                         (day_iso, hour, actor["id"], seats, room_type, room_type, whiteboard, display),
                     ).fetchall()
+
                     room_list = []
                     for r in rooms:
                         item = dict(r)
-                        if item["is_active"] != 1:
-                            state = "maintenance"
-                        elif item["holder_id"] == actor["id"]:
-                            state = "yours"
-                        elif item["holder_id"] is not None:
-                            state = "queued" if item["my_waitlist_id"] is not None else "occupied"
-                        elif is_past or item["slot_id"] is None:
-                            state = "past"
+                        if item["room_type"] == "quiet":
+                            # Per-seat occupancy breakdown
+                            seat_rows = db.execute(
+                                """
+                                SELECT st.id AS seat_id, st.seat_no,
+                                       b.id AS booking_id, b.student_id AS holder_id, b.status AS booking_status
+                                FROM seat st
+                                LEFT JOIN booking b ON b.slot_id = ? AND b.seat_id = st.id
+                                  AND b.status IN ('pending', 'active', 'checked_in')
+                                WHERE st.room_id = ?
+                                ORDER BY st.seat_no
+                                """,
+                                (item["slot_id"], item["room_id"]),
+                            ).fetchall()
+                            seat_states = []
+                            my_booking_id = None
+                            my_booking_status = None
+                            occupied_cnt = 0
+                            for sr in seat_rows:
+                                if item["is_active"] != 1:
+                                    sst = "maintenance"
+                                elif sr["holder_id"] == actor["id"]:
+                                    sst = "yours"
+                                    my_booking_id = sr["booking_id"]
+                                    my_booking_status = sr["booking_status"]
+                                    occupied_cnt += 1
+                                elif sr["holder_id"] is not None:
+                                    sst = "occupied"
+                                    occupied_cnt += 1
+                                elif is_past or item["slot_id"] is None:
+                                    sst = "past"
+                                else:
+                                    sst = "available"
+                                seat_states.append(
+                                    {
+                                        "seat_no": sr["seat_no"],
+                                        "state": sst,
+                                        "booking_id": sr["booking_id"] if sst == "yours" else None,
+                                    }
+                                )
+                            free_cnt = sum(1 for x in seat_states if x["state"] == "available")
+                            if item["is_active"] != 1:
+                                state = "maintenance"
+                            elif is_past or item["slot_id"] is None:
+                                state = "past"
+                            elif my_booking_id is not None:
+                                state = "yours"
+                            elif free_cnt == 0:
+                                state = "queued" if item["my_waitlist_id"] is not None else "occupied"
+                            else:
+                                state = "available"
+                            item["state"] = state
+                            item["seat_states"] = seat_states
+                            item["free_seats"] = free_cnt
+                            item["occupied_seats"] = occupied_cnt
+                            item["booking_id"] = my_booking_id
+                            item["booking_status"] = my_booking_status
+                            item["bookable"] = (free_cnt > 0) and (my_booking_id is None) and (not is_past) and (item["is_active"] == 1)
+                            item["can_cancel"] = (
+                                my_booking_id is not None and my_booking_status in ("pending", "active") and (not is_past)
+                            )
+                            item["can_join"] = (free_cnt == 0) and (my_booking_id is None) and (item["my_waitlist_id"] is None) and (not is_past) and (item["is_active"] == 1)
                         else:
-                            state = "available"
-                        item["state"] = state
-                        item["bookable"] = (state == "available") and (not is_past)
-                        item["can_cancel"] = (
-                            state == "yours" and item["booking_status"] == "active" and (not is_past)
-                        )
-                        item["can_join"] = (state == "occupied") and (not is_past)
-                        item.pop("holder_id", None)
+                            # Whole-room group booking status + co-booker details
+                            bk = db.execute(
+                                """
+                                SELECT b.id, b.student_id AS holder_id, b.status
+                                FROM booking b
+                                WHERE b.slot_id = ? AND b.seat_id IS NULL
+                                  AND b.status IN ('pending', 'active', 'checked_in')
+                                """,
+                                (item["slot_id"],),
+                            ).fetchone()
+                            members = []
+                            is_member = False
+                            if bk is not None:
+                                mrows = db.execute(
+                                    """
+                                    SELECT st.id, st.student_no, st.name, bm.status
+                                    FROM booking_member bm
+                                    JOIN student st ON st.id = bm.student_id
+                                    WHERE bm.booking_id = ?
+                                    """,
+                                    (bk["id"],),
+                                ).fetchall()
+                                members = [dict(m) for m in mrows]
+                                is_member = any(m["id"] == actor["id"] and m["status"] in ("invited", "confirmed") for m in members)
+
+                            if item["is_active"] != 1:
+                                state = "maintenance"
+                            elif bk is not None and bk["status"] == "pending":
+                                state = "pending"
+                            elif bk is not None and (bk["holder_id"] == actor["id"] or is_member):
+                                state = "yours"
+                            elif bk is not None:
+                                state = "queued" if item["my_waitlist_id"] is not None else "occupied"
+                            elif is_past or item["slot_id"] is None:
+                                state = "past"
+                            else:
+                                state = "available"
+                            item["state"] = state
+                            item["seat_states"] = []
+                            item["booking_id"] = bk["id"] if bk and (bk["holder_id"] == actor["id"] or is_member) else None
+                            item["booking_status"] = bk["status"] if bk else None
+                            item["is_host"] = bool(bk and bk["holder_id"] == actor["id"])
+                            item["invited_me"] = any(m["id"] == actor["id"] and m["status"] == "invited" for m in members)
+                            item["members"] = [
+                                {"student_no": m["student_no"], "name": m["name"], "status": m["status"]}
+                                for m in members
+                            ] if (bk and (bk["holder_id"] == actor["id"] or is_member or actor["role"] == "admin")) else []
+                            item["bookable"] = (state == "available") and (not is_past)
+                            item["can_cancel"] = (
+                                bk is not None and bk["holder_id"] == actor["id"]
+                                and bk["status"] in ("pending", "active") and (not is_past)
+                            )
+                            item["can_join"] = (state in ("occupied", "pending")) and (not is_member) and (not (bk and bk["holder_id"] == actor["id"])) and (item["my_waitlist_id"] is None) and (not is_past) and (item["is_active"] == 1)
+
                         room_list.append(item)
 
                     hourly = db.execute(
                         """
                         SELECT s.hour,
-                               count(*) AS total,
-                               sum(CASE WHEN b.id IS NOT NULL THEN 1 ELSE 0 END) AS occupied
+                               sum(CASE WHEN r.room_type = 'quiet' THEN r.seats ELSE 1 END) AS total,
+                               sum((
+                                 SELECT count(*) FROM booking b
+                                 WHERE b.slot_id = s.id AND b.status IN ('pending', 'active', 'checked_in')
+                               )) AS occupied
                         FROM slot s
                         JOIN room r ON r.id = s.room_id
-                        LEFT JOIN booking b ON b.slot_id = s.id AND b.status IN ('active', 'checked_in')
                         WHERE s.day = ?
                           AND r.is_active = 1
                           AND r.seats >= ?
@@ -636,34 +996,37 @@ class Handler(BaseHTTPRequestHandler):
                         rows = db.execute(
                             AVAILABILITY,
                             (
-                                day.isoformat(),
-                                seats,
-                                room_type,
-                                room_type,
-                                whiteboard,
-                                display,
-                                today_str,
-                                current_hour,
-                                hours,
-                                hours,
+                                hours, hours,
+                                day.isoformat(), seats,
+                                room_type, room_type,
+                                whiteboard, display,
+                                today_str, current_hour,
+                                hours, hours,
+                                hours, hours,
                             ),
                         ).fetchall()
                         return self.respond(200, [dict(r) for r in rows])
 
                     if url.path == "/api/occupied":
+                        # Only show completely full slots eligible for waitlisting
                         rows = db.execute(
                             """
                             SELECT d.id, d.day, d.hour, r.id AS room_id, r.name, r.zone, r.seats,
                                    r.room_type, r.has_whiteboard, r.has_display, d.waiting,
-                                   CASE WHEN b.student_id = ? THEN 'held'
-                                        WHEN w.id IS NOT NULL THEN 'queued'
-                                        ELSE 'join' END AS action
+                                   CASE
+                                     WHEN EXISTS (
+                                       SELECT 1 FROM booking b
+                                       WHERE b.slot_id = d.id AND b.student_id = ?
+                                         AND b.status IN ('pending', 'active', 'checked_in')
+                                     ) THEN 'held'
+                                     WHEN w.id IS NOT NULL THEN 'queued'
+                                     ELSE 'join' END AS action
                             FROM slot_demand d
                             JOIN room r ON r.id = d.room_id
-                            JOIN booking b ON b.slot_id = d.id AND b.status IN ('active', 'checked_in')
                             LEFT JOIN waitlist w ON w.slot_id = d.id
                               AND w.student_id = ? AND w.status = 'waiting'
                             WHERE d.day = ?
+                              AND d.occupied >= d.capacity_units
                               AND r.is_active = 1
                               AND r.seats >= ?
                               AND (? = 'all' OR r.room_type = ?)
@@ -673,16 +1036,11 @@ class Handler(BaseHTTPRequestHandler):
                             ORDER BY d.hour, r.name
                             """,
                             (
-                                actor["id"],
-                                actor["id"],
-                                day.isoformat(),
-                                seats,
-                                room_type,
-                                room_type,
-                                whiteboard,
-                                display,
-                                today_str,
-                                current_hour,
+                                actor["id"], actor["id"],
+                                day.isoformat(), seats,
+                                room_type, room_type,
+                                whiteboard, display,
+                                today_str, current_hour,
                             ),
                         ).fetchall()
                         return self.respond(200, [dict(r) for r in rows])
@@ -692,12 +1050,12 @@ class Handler(BaseHTTPRequestHandler):
                     rooms = db.execute(
                         """
                         SELECT r.name, r.zone, r.room_type,
-                               count(*) AS slots,
+                               sum(d.capacity_units) AS slots,
                                sum(d.occupied) AS occupied,
                                sum(d.checked_in) AS checked_in,
                                sum(d.no_shows) AS no_shows,
                                sum(d.waiting) AS waiting,
-                               round(100.0 * sum(d.occupied) / count(*), 1) AS utilization
+                               round(100.0 * sum(d.occupied) / sum(d.capacity_units), 1) AS utilization
                         FROM slot_demand d
                         JOIN room r ON r.id = d.room_id
                         WHERE d.day >= ? AND d.day < ?
@@ -714,10 +1072,10 @@ class Handler(BaseHTTPRequestHandler):
                     hours_dist = db.execute(
                         """
                         SELECT d.hour,
-                               count(*) AS slots,
+                               sum(d.capacity_units) AS slots,
                                sum(d.occupied) AS occupied,
                                sum(d.waiting) AS waiting,
-                               round(100.0 * sum(d.occupied) / count(*), 1) AS utilization
+                               round(100.0 * sum(d.occupied) / sum(d.capacity_units), 1) AS utilization
                         FROM slot_demand d
                         JOIN room r ON r.id = d.room_id
                         WHERE d.day >= ? AND d.day < ?
@@ -743,25 +1101,39 @@ class Handler(BaseHTTPRequestHandler):
                     rows = db.execute(
                         """
                         SELECT b.id AS id, b.status, s.day, s.hour, r.name, r.zone,
-                               'booking' AS kind, NULL AS position, b.created_at AS timestamp
+                               st.seat_no, 'booking' AS kind, NULL AS position,
+                               NULL AS host_name, b.created_at AS timestamp
                         FROM booking b
                         JOIN slot s ON s.id = b.slot_id
                         JOIN room r ON r.id = s.room_id
+                        LEFT JOIN seat st ON st.id = b.seat_id
                         WHERE b.student_id = ?
                         UNION ALL
+                        SELECT b.id AS id, bm.status, s.day, s.hour, r.name, r.zone,
+                               NULL AS seat_no, 'invitation' AS kind, NULL AS position,
+                               host.name || ' (' || host.student_no || ')' AS host_name,
+                               b.created_at AS timestamp
+                        FROM booking_member bm
+                        JOIN booking b ON b.id = bm.booking_id
+                        JOIN slot s ON s.id = b.slot_id
+                        JOIN room r ON r.id = s.room_id
+                        JOIN student host ON host.id = b.student_id
+                        WHERE bm.student_id = ? AND b.status IN ('pending', 'active', 'checked_in')
+                        UNION ALL
                         SELECT w.id AS id, w.status, s.day, s.hour, r.name, r.zone,
-                               'queue', CASE WHEN w.status = 'waiting' THEN (
+                               NULL AS seat_no, 'queue' AS kind,
+                               CASE WHEN w.status = 'waiting' THEN (
                                    SELECT count(*) FROM waitlist ahead
                                    WHERE ahead.slot_id = w.slot_id
                                      AND ahead.status = 'waiting' AND ahead.id <= w.id
-                               ) END, w.created_at AS timestamp
+                               ) END, NULL AS host_name, w.created_at AS timestamp
                         FROM waitlist w
                         JOIN slot s ON s.id = w.slot_id
                         JOIN room r ON r.id = s.room_id
                         WHERE w.student_id = ?
                         ORDER BY day DESC, hour, kind, id DESC
                         """,
-                        (actor["id"], actor["id"]),
+                        (actor["id"], actor["id"], actor["id"]),
                     ).fetchall()
                     return self.respond(200, [dict(r) for r in rows])
 
@@ -775,15 +1147,19 @@ class Handler(BaseHTTPRequestHandler):
                     active_bookings = db.execute(
                         """
                         SELECT b.id, b.status, s.day, s.hour, r.name AS room_name,
-                               st.name AS student_name, st.student_no,
-                               CASE WHEN s.day = ? AND s.hour = ? THEN 1 ELSE 0 END AS in_progress
+                               se.seat_no, st.name AS student_name, st.student_no,
+                               CASE WHEN s.day = ? AND s.hour = ? THEN 1 ELSE 0 END AS in_progress,
+                               (SELECT group_concat(m.name || ' (' || bm.status || ')', ', ')
+                                FROM booking_member bm JOIN student m ON m.id = bm.student_id
+                                WHERE bm.booking_id = b.id) AS co_bookers
                         FROM booking b
                         JOIN slot s ON s.id = b.slot_id
                         JOIN room r ON r.id = s.room_id
                         JOIN student st ON st.id = b.student_id
-                        WHERE b.status IN ('active', 'checked_in')
+                        LEFT JOIN seat se ON se.id = b.seat_id
+                        WHERE b.status IN ('pending', 'active', 'checked_in')
                           AND (s.day > ? OR (s.day = ? AND s.hour + 1 > ?))
-                        ORDER BY s.day, s.hour, r.name
+                        ORDER BY s.day, s.hour, r.name, se.seat_no
                         """,
                         (today_str, current_hour, today_str, today_str, current_hour),
                     ).fetchall()
@@ -860,15 +1236,30 @@ class Handler(BaseHTTPRequestHandler):
                 if actor is None:
                     return self.respond(401, {"error": "Please sign in to continue."})
 
+                # Co-booker invitation confirm / decline
+                if len(parts) == 4 and parts[:2] == ["api", "invitations"] and parts[3] in {"confirm", "decline"}:
+                    try:
+                        bid = int(parts[2])
+                    except ValueError:
+                        raise BadRequestError("Invalid booking ID.")
+                    act = "confirm_invite" if parts[3] == "confirm" else "decline_invite"
+                    result = mutate(db, act, bid, actor)
+                    if not result.get("changed"):
+                        return self.respond(404, {"error": "Invitation is no longer pending."})
+                    return self.respond(200, {"ok": True, **result})
+
                 if parts == ["api", "admin", "reset"]:
                     if actor["role"] != "admin":
                         return self.respond(403, {"error": "Administrator privileges required."})
                     db.execute("BEGIN IMMEDIATE")
                     db.execute("DELETE FROM waitlist")
+                    db.execute("DELETE FROM booking_member")
                     db.execute("DELETE FROM booking")
                     db.execute("DELETE FROM slot WHERE room_id > 8")
+                    db.execute("DELETE FROM seat WHERE room_id > 8")
                     db.execute("DELETE FROM room WHERE id > 8")
                     db.execute("UPDATE room SET is_active = 1")
+                    ensure_seats(db)
                     ensure_horizon(db)
                     seed_demo_activity(db)
                     return self.respond(200, {"ok": True})
@@ -894,6 +1285,7 @@ class Handler(BaseHTTPRequestHandler):
                         "VALUES (?, ?, ?, ?, ?, ?, 1)",
                         (name, zone, seats, room_type, wb, disp),
                     )
+                    ensure_seats(db)
                     ensure_horizon(db)
                     return self.respond(201, {"ok": True, "room_id": cur.lastrowid})
 
@@ -917,7 +1309,7 @@ class Handler(BaseHTTPRequestHandler):
                     if row["is_active"] == 0:
                         released = db.execute(
                             "UPDATE booking SET status = 'cancelled', closed_at = datetime('now') "
-                            "WHERE status = 'active' AND slot_id IN ("
+                            "WHERE status IN ('pending', 'active') AND slot_id IN ("
                             "  SELECT id FROM slot WHERE room_id = ? AND (day > ? OR (day = ? AND hour > ?))"
                             ")",
                             (rid, today_str, today_str, current_hour),
@@ -939,12 +1331,27 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     item = int(parts[2])
                     hours = int(params.get("hours", ["1"])[0])
+                    seat_no_raw = params.get("seat_no", [None])[0]
+                    seat_no = int(seat_no_raw) if seat_no_raw is not None else None
                 except ValueError:
-                    raise BadRequestError("Invalid record ID or duration.")
+                    raise BadRequestError("Invalid record ID, duration, or seat number.")
                 if not 0 < item <= 2**63 - 1:
                     raise BadRequestError("Invalid record ID.")
 
-                result = mutate(db, parts[1], item, actor, hours=hours)
+                co_bookers = None
+                if parts[1] == "reserve":
+                    body = self.read_json_object()
+                    if "seat_no" in body and body["seat_no"] is not None:
+                        try:
+                            seat_no = int(body["seat_no"])
+                        except (TypeError, ValueError):
+                            raise BadRequestError("seat_no must be an integer.")
+                    if "co_bookers" in body and body["co_bookers"] is not None:
+                        if not isinstance(body["co_bookers"], list):
+                            raise BadRequestError("co_bookers must be a list of student IDs.")
+                        co_bookers = body["co_bookers"]
+
+                result = mutate(db, parts[1], item, actor, hours=hours, seat_no=seat_no, co_bookers=co_bookers)
         except BadRequestError as error:
             return self.respond(400, {"error": str(error)})
         except PermissionError as error:

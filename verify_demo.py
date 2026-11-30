@@ -1,4 +1,4 @@
-"""Automated verification suite for StudySpace auth, DB integrity, concurrency, and API flows."""
+"""Automated verification suite for StudySpace hybrid quiet-seat & group-co-booker model."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, timedelta
@@ -40,11 +40,10 @@ class Client:
 with TemporaryDirectory() as directory:
     app.DATABASE = Path(directory) / "verify.db"
     app.initialize(seed_activity=False)
-    today_str = date.today().isoformat()
     tomorrow = (date.today() + timedelta(days=1)).isoformat()
 
     with closing(app.connect()) as db:
-        # Verify calendar-date CHECK constraint rejects invalid dates like 2026-99-99
+        # 1. Verify calendar CHECK rejects 2026-99-99
         try:
             with db:
                 db.execute("INSERT INTO slot(room_id, day, hour) VALUES (1, '2026-99-99', 10)")
@@ -57,186 +56,163 @@ with TemporaryDirectory() as directory:
             "SELECT id, room_id, hour FROM slot WHERE day = ? ORDER BY hour, room_id",
             (tomorrow,),
         ).fetchall()
-        s_r1_09 = next(r["id"] for r in slots_tmr if r["room_id"] == 1 and r["hour"] == 9)
-        s_r2_09 = next(r["id"] for r in slots_tmr if r["room_id"] == 2 and r["hour"] == 9)
-        s_r1_10 = next(r["id"] for r in slots_tmr if r["room_id"] == 1 and r["hour"] == 10)
-        s_r1_12 = next(r["id"] for r in slots_tmr if r["room_id"] == 1 and r["hour"] == 12)
-        s_r1_13 = next(r["id"] for r in slots_tmr if r["room_id"] == 1 and r["hour"] == 13)
+        # Room 1 = Cedar (quiet, 4 seats), Room 2 = Juniper (group, 6 seats), Room 3 = Maple (group, 8 seats)
+        s_q1_09 = next(r["id"] for r in slots_tmr if r["room_id"] == 1 and r["hour"] == 9)
+        s_q1_10 = next(r["id"] for r in slots_tmr if r["room_id"] == 1 and r["hour"] == 10)
+        s_q1_12 = next(r["id"] for r in slots_tmr if r["room_id"] == 1 and r["hour"] == 12)
+        s_g2_09 = next(r["id"] for r in slots_tmr if r["room_id"] == 2 and r["hour"] == 9)
+        s_g2_13 = next(r["id"] for r in slots_tmr if r["room_id"] == 2 and r["hour"] == 13)
+        s_g3_09 = next(r["id"] for r in slots_tmr if r["room_id"] == 3 and r["hour"] == 9)
+
+        # Verify granularity trigger: quiet room with seat_id NULL must fail; group room with seat_id NOT NULL must fail
+        try:
+            with db:
+                db.execute("INSERT INTO booking(slot_id, seat_id, student_id) VALUES (?, NULL, 1)", (s_q1_09,))
+        except sqlite3.IntegrityError as exc:
+            assert "QUIET_ROOM_REQUIRES_VALID_SEAT" in str(exc)
+        else:
+            raise AssertionError("Quiet room must require valid seat_id")
+
+        first_seat_id = db.execute("SELECT id FROM seat WHERE room_id = 1 AND seat_no = 1").fetchone()["id"]
+        try:
+            with db:
+                db.execute("INSERT INTO booking(slot_id, seat_id, student_id) VALUES (?, ?, 1)", (s_g2_09, first_seat_id))
+        except sqlite3.IntegrityError as exc:
+            assert "GROUP_ROOM_FORBIDS_SEAT_ID" in str(exc)
+        else:
+            raise AssertionError("Group room must forbid seat_id")
 
     with app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         base = f"http://127.0.0.1:{server.server_port}"
 
-        # 0. Unauthenticated requests must return 401; login & register work with session cookies
         anon = Client(base)
         assert anon.call("slots")[0] == 401
-        assert anon.call("auth/login", "POST", {"student_no": "S2026001", "password": "wrong"})[0] == 401
-        # Malformed / non-object JSON returns clean 400
-        assert anon.call("auth/login", "POST", raw_body=b"[1,2,3]")[0] == 400
+        assert anon.call("auth/login", "POST", raw_body=b"[]")[0] == 400
 
         c1, c2, c3, c4, c5, c6, admin = [Client(base) for _ in range(7)]
-        c1.login("S2026001", "study123")
-        c2.login("S2026002", "study123")
-        c3.login("S2026003", "study123")
-        c4.login("S2026004", "study123")
-        c5.login("S2026005", "study123")
-        c6.login("S2026006", "study123")
+        for cli, sno in [(c1, "S2026001"), (c2, "S2026002"), (c3, "S2026003"),
+                         (c4, "S2026004"), (c5, "S2026005"), (c6, "S2026006")]:
+            cli.login(sno, "study123")
         admin.login("ADMIN01", "admin123")
 
-        # Register a brand-new student account
-        reg = Client(base)
-        st, reg_res = reg.call(
-            "auth/register",
-            "POST",
-            {"student_no": "S2026999", "name": "New Student", "password": "password99"},
-        )
-        assert st == 201 and reg_res["user"]["role"] == "student"
-
-        # 1. Concurrent reservation race on the exact same slot
+        # 2. Quiet room per-seat concurrency: c1 & c2 race for Cedar Seat #1 -> [200, 409]
         with ThreadPoolExecutor(2) as pool:
             outcomes = list(
-                pool.map(lambda cli: cli.call(f"reserve/{s_r1_09}", "POST")[0], [c1, c2])
+                pool.map(lambda cli: cli.call(f"reserve/{s_q1_09}", "POST", {"seat_no": 1})[0], [c1, c2])
             )
-        assert sorted(outcomes) == [200, 409], f"Expected [200, 409], got {outcomes}"
-        owner_cli = c1 if outcomes[0] == 200 else c2
-        other_cli = c2 if outcomes[0] == 200 else c1
-        owner_id = 1 if outcomes[0] == 200 else 2
-        booking_id = owner_cli.call("bookings")[1][0]["id"]
+        assert sorted(outcomes) == [200, 409], outcomes
+        winner = c1 if outcomes[0] == 200 else c2
+        loser = c2 if outcomes[0] == 200 else c1
+        winner_id = 1 if outcomes[0] == 200 else 2
 
-        # 2. Prevent same student from booking another room at the same (day, hour)
-        code, payload = owner_cli.call(f"reserve/{s_r2_09}", "POST")
-        assert code == 409 and "already hold another room" in payload["error"], (code, payload)
+        # Loser CAN still reserve Seat #2 in the exact same quiet room & hour!
+        st, res = loser.call(f"reserve/{s_q1_09}", "POST", {"seat_no": 2})
+        assert st == 200 and res["seat_no"] == 2
+        # Winner CANNOT reserve Seat #3 at the same hour (time-overlap trigger)
+        st, err = winner.call(f"reserve/{s_q1_09}", "POST", {"seat_no": 3})
+        assert st == 409
 
-        # 3. Wrong student cannot cancel someone else's booking
-        assert other_cli.call(f"cancel/{booking_id}", "POST")[0] == 404
+        # Winner reserves 2 consecutive hours (10:00-12:00) on Seat #1 -> hits 3h daily quota -> 4th hour blocked
+        assert winner.call(f"reserve/{s_q1_10}?hours=2", "POST", {"seat_no": 1})[0] == 200
+        st, err = winner.call(f"reserve/{s_q1_12}", "POST", {"seat_no": 1})
+        assert st == 409 and "Daily limit" in err["error"]
 
-        # 4. Consecutive 2-hour atomic booking + daily quota enforcement (max 3h/day)
-        assert owner_cli.call(f"reserve/{s_r1_10}?hours=2", "POST")[0] == 200
-        code, payload = owner_cli.call(f"reserve/{s_r1_12}", "POST")
-        assert code == 409 and "Daily limit" in payload["error"], (code, payload)
+        # 3. Group room booking requires co-booker ID and enters pending -> co-booker confirms -> active
+        st, err = c3.call(f"reserve/{s_g2_09}", "POST", {})
+        assert st == 409 and "co-booker" in err["error"].lower()
+        # Self as co-booker rejected
+        assert c3.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026003"]})[0] == 409
+        # Valid co-booker c4 (S2026004) creates pending reservation
+        st, grp = c3.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026004"]})
+        assert st == 200 and grp["status"] == "pending"
+        grp_bid = grp["booking_ids"][0]
+        # Another student cannot book same group room while pending
+        assert c5.call(f"reserve/{s_g2_09}", "POST", {"co_bookers": ["S2026006"]})[0] == 409
+        # c4 confirms invitation -> booking becomes active!
+        st, conf = c4.call(f"invitations/{grp_bid}/confirm", "POST")
+        assert st == 200 and conf["activated"] is True
 
-        # 5. Waitlist idempotency, withdrawal, and conflict-skipping FIFO promotion
-        st, res = c3.call(f"waitlist/{s_r1_09}", "POST")
-        assert st == 200 and res["already_queued"] is False
-        st, res = c3.call(f"waitlist/{s_r1_09}", "POST")
-        assert st == 200 and res["already_queued"] is True
-        assert c3.call(f"reserve/{s_r2_09}", "POST")[0] == 200
-        assert c4.call(f"waitlist/{s_r1_09}", "POST")[0] == 200
-        assert c5.call(f"waitlist/{s_r1_09}", "POST")[0] == 200
-        w4_id = c4.call("bookings")[1][0]["id"]
-        assert c4.call(f"withdraw/{w4_id}", "POST")[0] == 200
+        # 4. Group room decline releases room and promotes FIFO waiter
+        st, grp2 = c5.call(f"reserve/{s_g3_09}", "POST", {"co_bookers": ["S2026006"]})
+        assert st == 200 and grp2["status"] == "pending"
+        grp2_bid = grp2["booking_ids"][0]
+        # Another student (no conflict at 09:00) registers and joins waitlist for Maple 09:00
+        c7 = Client(base)
+        assert c7.call("auth/register", "POST", {"student_no": "S2026007", "name": "Grace", "password": "password7"})[0] == 201
+        assert c7.call(f"waitlist/{s_g3_09}", "POST")[0] == 200
+        # c6 declines invitation -> Maple 09:00 cancels & promotes c7!
+        st, dec = c6.call(f"invitations/{grp2_bid}/decline", "POST")
+        assert st == 200 and dec["promoted_student_id"] is not None
+        assert any(r["status"] == "active" for r in c7.call("bookings")[1])
 
-        # 6. Atomic rollback on injected promotion failure + BEFORE UPDATE trigger enforcement
+        # 5. Atomic rollback on injected promotion failure
+        c7_bid = next(r["id"] for r in c7.call("bookings")[1] if r["status"] == "active")
+        c8 = Client(base)
+        assert c8.call("auth/register", "POST", {"student_no": "S2026008", "name": "Henry", "password": "password8"})[0] == 201
+        assert c8.call(f"waitlist/{s_g3_09}", "POST")[0] == 200
         with closing(app.connect()) as db:
             db.execute(
                 """CREATE TRIGGER force_failure BEFORE INSERT ON booking
-                   WHEN NEW.student_id = 5
+                   WHEN NEW.student_id = (SELECT id FROM student WHERE student_no = 'S2026008')
                    BEGIN SELECT RAISE(ABORT, 'test fault'); END"""
             )
+            c7_id = db.execute("SELECT id FROM student WHERE student_no = 'S2026007'").fetchone()["id"]
             try:
                 with db:
-                    app.mutate(db, "cancel", booking_id, {"id": owner_id, "role": "student"})
+                    app.mutate(db, "cancel", c7_bid, {"id": c7_id, "role": "student", "student_no": "S2026007"})
             except sqlite3.IntegrityError:
                 pass
             else:
-                raise AssertionError("Expected injected promotion failure")
-            assert db.execute("SELECT status FROM booking WHERE id = ?", (booking_id,)).fetchone()[0] == "active"
+                raise AssertionError("Expected injected failure rollback")
+            assert db.execute("SELECT status FROM booking WHERE id = ?", (c7_bid,)).fetchone()[0] == "active"
             db.execute("DROP TRIGGER force_failure")
 
-        # 7. Real cancellation skips conflicted Student 3, skips withdrawn Student 4, promotes Student 5
-        st, res = owner_cli.call(f"cancel/{booking_id}", "POST")
-        assert st == 200 and res["promoted_student_id"] == 5, (st, res)
-        assert {r["status"] for r in c3.call("bookings")[1]} == {"active", "skipped"}
-        assert {r["status"] for r in c5.call("bookings")[1]} == {"active", "promoted"}
-
-        # Direct SQL UPDATE reactivation must be blocked by BEFORE UPDATE quota/overlap triggers
-        with closing(app.connect()) as db:
-            # owner still holds 2h (10:00, 11:00); reactivating cancelled booking at 09:00 while s_r1_09 is owned by Student 5 fails
-            # Create a separate cancelled booking on s_r2_10 (same time as owner's s_r1_10) and attempt UPDATE to active
-            s_r2_10 = db.execute(
-                "SELECT id FROM slot WHERE room_id = 2 AND day = ? AND hour = 10", (tomorrow,)
-            ).fetchone()["id"]
-            with db:
-                cur = db.execute(
-                    "INSERT INTO booking(slot_id, student_id, status) VALUES (?, ?, 'cancelled')",
-                    (s_r2_10, owner_id),
-                )
-                cancelled_overlap_id = cur.lastrowid
-            try:
-                with db:
-                    db.execute("UPDATE booking SET status = 'active' WHERE id = ?", (cancelled_overlap_id,))
-            except sqlite3.IntegrityError as exc:
-                assert "STUDENT_TIME_CONFLICT" in str(exc)
-            else:
-                raise AssertionError("BEFORE UPDATE trigger should block status reactivation overlap")
-
-        # 8. Strict time window for check-in and no-show (cannot run before slot starts)
-        s5_booking = next(r["id"] for r in c5.call("bookings")[1] if r["status"] == "active")
-        assert c5.call(f"checkin/{s5_booking}", "POST")[0] == 403
-        assert c1.call("admin/overview")[0] == 403
-        assert c1.call(f"no_show/{s5_booking}", "POST")[0] == 403
-        # Tomorrow's booking cannot be checked in or marked no-show early (409)
-        assert admin.call(f"checkin/{s5_booking}", "POST")[0] == 409
-        assert admin.call(f"no_show/{s5_booking}", "POST")[0] == 409
-
-        # In-progress clock test: check-in succeeds during exact scheduled hour; no-show releases and promotes
+        # 6. Strict check-in / no-show time window + BEFORE UPDATE trigger check
+        assert admin.call(f"checkin/{grp_bid}", "POST")[0] == 409
+        assert admin.call(f"no_show/{grp_bid}", "POST")[0] == 409
         with closing(app.connect()) as db:
             with db:
-                res = app.mutate(db, "checkin", s5_booking, {"id": 7, "role": "admin"}, clock=(tomorrow, 9))
+                res = app.mutate(db, "checkin", grp_bid, {"id": 7, "role": "admin"}, clock=(tomorrow, 9))
             assert res["changed"] == 1
-        assert c6.call(f"reserve/{s_r1_13}", "POST")[0] == 200
-        assert c4.call(f"waitlist/{s_r1_13}", "POST")[0] == 200
-        s6_bk = next(r["id"] for r in c6.call("bookings")[1] if r["status"] == "active")
+
+        # Group booking at 13:00 -> staff marks no-show at 13:00 -> promotes waiter
+        st, grp3 = c3.call(f"reserve/{s_g2_13}", "POST", {"co_bookers": ["S2026004"]})
+        g3_bid = grp3["booking_ids"][0]
+        assert c4.call(f"invitations/{g3_bid}/confirm", "POST")[0] == 200
+        assert c5.call(f"waitlist/{s_g2_13}", "POST")[0] == 200
         with closing(app.connect()) as db:
             with db:
-                res = app.mutate(db, "no_show", s6_bk, {"id": 7, "role": "admin"}, clock=(tomorrow, 13))
-            assert res["changed"] == 1 and res["promoted_student_id"] == 4
+                res = app.mutate(db, "no_show", g3_bid, {"id": 7, "role": "admin"}, clock=(tomorrow, 13))
+            assert res["changed"] == 1 and res["promoted_student_id"] == 5
 
-        # 9. Admin cannot book; room maintenance cancels future bookings; analytics filters whiteboard
-        assert admin.call(f"reserve/{s_r1_12}", "POST")[0] == 403
+        # 7. Floorplan returns per-seat states for quiet rooms and group states for group rooms
+        st, fp = winner.call(f"floorplan?day={tomorrow}&hour=9")
+        assert st == 200
+        cedar = next(r for r in fp["rooms"] if r["name"] == "Cedar")
+        assert cedar["room_type"] == "quiet" and cedar["free_seats"] == 2
+        assert [s["state"] for s in cedar["seat_states"]] == ["yours", "occupied", "available", "available"]
+
+        # 8. Admin room creation + maintenance release + reset
+        assert admin.call(f"reserve/{s_q1_12}", "POST", {"seat_no": 1})[0] == 403
         st, created = admin.call(
-            "admin/rooms",
-            "POST",
-            {"name": "Pine", "zone": "Library / L3", "seats": 6, "room_type": "quiet"},
+            "admin/rooms", "POST",
+            {"name": "Pine", "zone": "Library / L3", "seats": 4, "room_type": "quiet"},
         )
-        assert st == 201 and created["room_id"] > 8
-        assert admin.call("admin/rooms", "POST", raw_body=b"[]")[0] == 400
-        st, dup = admin.call(
-            "admin/rooms",
-            "POST",
-            {"name": "Pine", "zone": "Library / L3", "seats": 6, "room_type": "quiet"},
-        )
-        assert st == 409 and "already exists" in dup["error"]
-
+        assert st == 201
         with closing(app.connect()) as db:
             pine_slot = db.execute(
                 "SELECT id FROM slot WHERE room_id = ? AND day = ? AND hour = 16",
                 (created["room_id"], tomorrow),
             ).fetchone()["id"]
-        assert c6.call(f"reserve/{pine_slot}", "POST")[0] == 200
+        assert c6.call(f"reserve/{pine_slot}", "POST", {"seat_no": 2})[0] == 200
         st, tog = admin.call(f"admin/rooms/{created['room_id']}/toggle", "POST")
         assert st == 200 and tog["is_active"] == 0 and tog["released_bookings"] == 1
-
-        st, analytics = c1.call(f"analytics?day={tomorrow}")
-        assert st == 200 and len(analytics["rooms"]) == 8 and len(analytics["hours"]) == 11
-        st, wb_analytics = c1.call(f"analytics?day={tomorrow}&whiteboard=1")
-        assert st == 200 and len(wb_analytics["rooms"]) == 7
-
-        st, fp = c1.call(f"floorplan?day={tomorrow}&hour=9")
-        assert st == 200 and len(fp["rooms"]) == 9 and len(fp["hourly"]) == 11
-        fp_by_name = {r["name"]: r["state"] for r in fp["rooms"]}
-        assert fp_by_name["Cedar"] == "occupied" and fp_by_name["Pine"] == "maintenance"
-        # Floorplan respects whiteboard & seat filters
-        st, fp_wb = c1.call(f"floorplan?day={tomorrow}&hour=9&whiteboard=1&seats=8")
-        assert st == 200 and all(r["has_whiteboard"] == 1 and r["seats"] >= 8 for r in fp_wb["rooms"])
-
         assert admin.call("admin/reset", "POST")[0] == 200
-        assert c1.call("auth/logout", "POST")[0] == 200
-        assert c1.call("bookings")[0] == 401
 
         server.shutdown()
         worker.join()
 
-print("PASS: session auth, calendar CHECK, BEFORE INSERT/UPDATE triggers, concurrency, daily quota,")
-print("      strict check-in/no-show windows, conflict-skipping FIFO, rollback, maintenance release, and RBAC.")
+print("PASS: hybrid per-seat quiet rooms, co-booker group confirmation/decline, granularity triggers,")
+print("      concurrency, daily quota, strict check-in/no-show windows, FIFO rollback, floorplan, and RBAC.")

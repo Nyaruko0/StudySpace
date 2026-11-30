@@ -1,8 +1,11 @@
 # StudySpace
 
-**DSC5003 Track 1 — Database-Backed Campus Study-Room Reservation System**
+**DSC5003 Track 1 — Database-Backed Campus Study-Room & Seat Reservation System**
 
-StudySpace is a full-stack relational database application built on SQLite (WAL mode) and Python's standard library. It provides authenticated room discovery, consecutive multi-hour booking, conflict-aware FIFO waitlists, staff-verified check-in/no-show handling, interactive room seating floor-plan visualization, and 7-day demand analytics.
+StudySpace is a full-stack relational database application built on SQLite (WAL mode) and Python's standard library. It models two real-world campus scheduling granularities in one unified BCNF schema:
+
+- **Quiet Study Rooms (`quiet`) — Per-Seat Booking**: Students view an interactive time-slot floor map showing every individual desk (`Available` / `Occupied` / `Yours`), click any open desk directly on the HTML5 Canvas floor plan, and reserve 1–3 consecutive hours for that exact seat.
+- **Group Study Rooms (`group`) — Whole-Room Booking with Co-Booker Verification**: A host reserves the room by providing real co-booker student ID(s). The booking enters `pending` status until the invited peer signs in and clicks **Confirm** (or **Decline**, which automatically releases the room and promotes the next FIFO waitlist student).
 
 ---
 
@@ -10,17 +13,20 @@ StudySpace is a full-stack relational database application built on SQLite (WAL 
 
 ```text
 StudySpace/
-├── schema.sql           # BCNF relational schema, CHECK constraints, partial unique indexes,
-│                        # BEFORE INSERT & BEFORE UPDATE triggers, and slot_demand view
-├── app.py               # Threaded HTTP JSON API server, PBKDF2 + HttpOnly session auth,
-│                        # BEGIN IMMEDIATE / SAVEPOINT transactions, and seed initializer
-├── index.html           # Single-page web UI: login/register, room search, HTML5 Canvas
-│                        # room seating floor plans, analytics charts, and staff admin panel
-├── verify_demo.py       # Automated test suite (auth, concurrency, triggers, rollback, RBAC)
+├── schema.sql           # 8-table BCNF schema (room, seat, student, user_session, slot,
+│                        # booking, booking_member, waitlist), CHECK constraints, dual
+│                        # partial unique indexes, 5 integrity triggers, and slot_demand view
+├── app.py               # Threaded HTTP JSON API, PBKDF2 + HttpOnly session cookies,
+│                        # live /api/floorplan, co-booker invitation workflow, and WAL transactions
+├── index.html           # Web UI: login/register, interactive time-slot Floor map with
+│                        # clickable Canvas seat picker, co-booker invitations, Canvas analytics charts,
+│                        # and role-based Facilities Staff admin panel
+├── verify_demo.py       # Automated test suite covering auth, per-seat concurrency, co-booker
+│                        # confirm/decline, granularity triggers, rollback, strict check-in, and RBAC
 ├── benchmark.py         # Index performance benchmark on 401,500 synthetic slots
 ├── results.json         # Latest reproducible benchmark output & EXPLAIN QUERY PLAN traces
 ├── build_report.py      # ReportLab script to build output/pdf/StudySpace-report.pdf
-├── analytics.png        # Application UI screenshot embedded in the report
+├── analytics.png        # Application live floor-map screenshot
 └── README.md            # Project overview, structure, dependencies, and run instructions
 ```
 
@@ -32,7 +38,7 @@ StudySpace/
   - Python **3.11+**
   - SQLite **3.35+** (bundled with Python; required for `RETURNING` and partial unique indexes)
 - **Optional (PDF Report Regeneration only)**:
-  - `reportlab` (`pip install reportlab`) — only needed if running `python build_report.py`.
+  - `reportlab` (`pip install reportlab`)
 
 ---
 
@@ -44,43 +50,31 @@ StudySpace/
    ```
    *(Optional custom port: `python app.py --port 8080`)*
 
-2. **Open the web app** at `http://127.0.0.1:8000`.
-   - On first launch, `app.py` automatically creates `studyspace.sqlite3`, applies `schema.sql`, and seeds 8 rooms, 6 student accounts, 1 staff account, 14 days of hourly slots, and realistic baseline reservations (including live in-progress bookings during 09:00–19:59).
+2. **Open `http://127.0.0.1:8000`** in a browser.
+   - On first launch, `app.py` automatically creates `studyspace.sqlite3`, applies `schema.sql`, seeds 8 rooms (3 quiet per-seat rooms + 5 group rooms), 6 student accounts, 1 staff account, 14 days of hourly slots, and baseline demo reservations (including mixed red/green/white seats in `Cedar`, a pending group invitation for Alice in `Maple`, and live in-progress bookings during 09:00–19:59).
 
 3. **Sign in** (or click **Register** to create a new student account):
 
    | Role | ID | Password | Capabilities |
    |---|---|---|---|
-   | Student | `S2026001` – `S2026006` | `study123` | Search rooms, inspect Canvas floor plans, book 1–3 consecutive hours, cancel, join/withdraw waitlists, view analytics |
-   | Facilities Staff (Admin) | `ADMIN01` | `admin123` | Add rooms, toggle maintenance (auto-cancels future bookings), verify live check-in / mark no-show (auto-promotes FIFO waitlist), reset demo data |
+   | Student | `S2026001` – `S2026006` | `study123` | Inspect live time-slot floor map, click individual quiet-room seats to book, request group rooms with co-booker IDs, confirm/decline group invitations, join/withdraw waitlists, view analytics |
+   | Facilities Staff (Admin) | `ADMIN01` | `admin123` | Add quiet/group rooms, toggle maintenance (auto-cancels future bookings), verify live check-in / mark no-show during scheduled hour, reset demo data |
 
 ---
 
 ## Verification & Benchmarking
 
-Run the automated integrity, concurrency, and RBAC test suite (uses an isolated temporary database):
+Run the automated integrity, concurrency, and workflow test suite:
 ```bash
 python verify_demo.py
 ```
 
-Reproduce the index benchmark on 401,500 slots and 100,375 bookings (writes `results.json`):
+Reproduce the index benchmark on 401,500 slots and 100,375 bookings:
 ```bash
 python benchmark.py
 ```
 
 Regenerate the PDF report:
 ```bash
-python build_report.py --team "Member names & majors" --repo "https://github.com/..." --video "https://..."
+python build_report.py --team "Member names & majors" --repo "https://github.com/Nyaruko0/StudySpace" --video "https://..."
 ```
-
----
-
-## Database Highlights
-
-- **BCNF Normalization**: `room`, `student`, `user_session`, `slot`, `booking`, and `waitlist`.
-- **Database-Enforced Integrity**:
-  - `CHECK(length(day) = 10 AND date(day) = day)` rejects invalid calendar dates (e.g., `2026-99-99`).
-  - Partial unique index `one_active_booking` guarantees exclusive occupancy per slot.
-  - `BEFORE INSERT` and `BEFORE UPDATE` triggers (`prevent_student_time_overlap*`, `enforce_daily_quota*`) prevent cross-room double booking per student and enforce the 3-hour daily active quota even against direct SQL updates.
-- **Transactional Concurrency**: SQLite WAL mode + `BEGIN IMMEDIATE` for atomic multi-hour reservations, plus `SAVEPOINT`-protected FIFO waitlist promotion that automatically skips conflicted or quota-capped waiters.
-- **Strict Operational Windows**: Staff check-in and no-show release are strictly enforced to the scheduled in-progress hour.

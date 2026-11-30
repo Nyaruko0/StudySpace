@@ -34,8 +34,9 @@ with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/b
         "INSERT INTO student(id, student_no, name, password_hash, role) VALUES (?, ?, ?, ?, 'student')",
         ((i, f"S{i:06d}", f"Student {i}", pw) for i in range(1, 201)),
     )
-    # Disable overlap/quota triggers for synthetic bulk load only
+    # Disable write triggers for synthetic bulk load only
     for trig in (
+        "enforce_booking_granularity_insert",
         "prevent_student_time_overlap",
         "prevent_student_time_overlap_update",
         "enforce_daily_quota",
@@ -48,7 +49,7 @@ with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/b
         "INSERT INTO slot(room_id, day, hour) VALUES (?, ?, ?)",
         ((room, day, hour) for room in range(1, ROOMS + 1) for day in days for hour in range(9, 20)),
     )
-    db.execute("INSERT INTO booking(slot_id, student_id) SELECT id, 1 + (id % 200) FROM slot WHERE id % 4 = 0")
+    db.execute("INSERT INTO booking(slot_id, seat_id, student_id) SELECT id, NULL, 1 + (id % 200) FROM slot WHERE id % 4 = 0")
     bookings_count = db.execute("SELECT count(*) FROM booking").fetchone()[0]
 
     avail_args = (days[180], 8)
@@ -57,19 +58,18 @@ with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/b
 
     for label in ("without", "with"):
         if label == "without":
-            db.execute("DROP INDEX IF EXISTS one_active_booking")
+            db.execute("DROP INDEX IF EXISTS one_active_room_booking")
             db.execute("DROP INDEX IF EXISTS booking_student_status")
             db.execute("DROP INDEX IF EXISTS room_seats_active")
         else:
             db.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS one_active_booking "
-                "ON booking(slot_id) WHERE status IN ('active', 'checked_in')"
+                "CREATE UNIQUE INDEX IF NOT EXISTS one_active_room_booking "
+                "ON booking(slot_id) WHERE seat_id IS NULL AND status IN ('pending', 'active', 'checked_in')"
             )
             db.execute("CREATE INDEX IF NOT EXISTS booking_student_status ON booking(student_id, status, id DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS room_seats_active ON room(is_active, seats, id)")
         db.execute("ANALYZE")
 
-        # Availability query
         avail_plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + BENCHMARK_AVAILABILITY, avail_args)]
         avail_rows = [tuple(row) for row in db.execute(BENCHMARK_AVAILABILITY, avail_args)]
         if label == "without":
@@ -84,7 +84,6 @@ with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/b
             db.execute(BENCHMARK_AVAILABILITY, avail_args).fetchall()
             avail_times.append((perf_counter() - t0) * 1000)
 
-        # Student history query
         hist_plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + STUDENT_HISTORY, hist_args)]
         hist_rows = [tuple(row) for row in db.execute(STUDENT_HISTORY, hist_args)]
         if label == "without":
