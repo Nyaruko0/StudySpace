@@ -8,6 +8,8 @@ from time import perf_counter
 
 from app import BENCHMARK_AVAILABILITY, ROOT, connect, hash_password
 
+from waitlist_service import PENDING_EXPIRY
+
 DAYS = 365
 ROOMS = 100
 TOTAL_SLOTS = DAYS * ROOMS * 11
@@ -109,7 +111,36 @@ with tempfile.TemporaryDirectory() as directory, closing(connect(directory + "/b
             "history_plan": hist_plan,
         }
 
+    # Measure the actual request-path expiry query with sparse pending reservations.
+    db.execute("""
+        UPDATE booking SET status = 'pending'
+        WHERE id <= 100
+    """)
+    expiry_args = (days[180], days[180], 13, True, days[180], 13)
+    expiry_results = {}
+    db.execute("DROP INDEX booking_pending_expiry")
+    for label in ("without", "with"):
+        if label == "with":
+            db.execute("""
+                CREATE INDEX booking_pending_expiry
+                ON booking(slot_id, created_at) WHERE status = 'pending'
+            """)
+        db.execute("ANALYZE")
+        plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + PENDING_EXPIRY, expiry_args)]
+        matches = {tuple(r) for r in db.execute(PENDING_EXPIRY, expiry_args)}
+        if label == "without":
+            baseline_expiry = matches
+        else:
+            assert baseline_expiry == matches
+        times = []
+        for _ in range(31):
+            t0 = perf_counter()
+            db.execute(PENDING_EXPIRY, expiry_args).fetchall()
+            times.append((perf_counter() - t0) * 1000)
+        expiry_results[label] = {"median_ms": round(statistics.median(times), 3), "plan": plan}
+
     summary = {
+        "expiry": {"pending": 100, "rows": len(baseline_expiry), **expiry_results},
         "slots": TOTAL_SLOTS,
         "bookings": bookings_count,
         "rows": len(baseline_avail),

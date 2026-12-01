@@ -1,13 +1,31 @@
 {
+  "expiry": {
+    "pending": 100,
+    "rows": 100,
+    "without": {
+      "median_ms": 11.462,
+      "plan": [
+        "SCAN b",
+        "SEARCH s USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    "with": {
+      "median_ms": 0.09,
+      "plan": [
+        "SCAN b USING INDEX booking_pending_expiry",
+        "SEARCH s USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    }
+  },
   "slots": 401500,
   "bookings": 100375,
   "rows": 371,
   "query_day": "2026-06-30",
   "minimum_seats": 8,
-  "speedup_x": 3717.2,
-  "history_speedup_x": 1717.8,
+  "speedup_x": 3809.7,
+  "history_speedup_x": 2639.7,
   "without": {
-    "median_ms": 8828.433,
+    "median_ms": 4891.711,
     "plan": [
       "SCAN r USING INDEX sqlite_autoindex_room_1",
       "SEARCH s USING COVERING INDEX sqlite_autoindex_slot_1 (room_id=? AND day=?)",
@@ -15,7 +33,7 @@
       "SCAN b",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
-    "history_median_ms": 17.178,
+    "history_median_ms": 10.559,
     "history_plan": [
       "SCAN b",
       "SEARCH s USING INTEGER PRIMARY KEY (rowid=?)",
@@ -23,7 +41,7 @@
     ]
   },
   "with": {
-    "median_ms": 2.375,
+    "median_ms": 1.284,
     "plan": [
       "SEARCH r USING INDEX room_seats_active (is_active=? AND seats>?)",
       "SEARCH s USING COVERING INDEX sqlite_autoindex_slot_1 (room_id=? AND day=?)",
@@ -31,7 +49,7 @@
       "SEARCH b USING INDEX one_active_room_booking (slot_id=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
-    "history_median_ms": 0.01,
+    "history_median_ms": 0.004,
     "history_plan": [
       "SEARCH b USING INDEX booking_student_status (student_id=?)",
       "SEARCH s USING INTEGER PRIMARY KEY (rowid=?)",

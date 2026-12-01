@@ -153,26 +153,28 @@ def _promote_next_waiter(db, slot_id, seat_id=None, allow_current_hour=False, cl
     return None
 
 
+PENDING_EXPIRY = """
+SELECT b.id, b.slot_id, b.seat_id, s.day, s.hour
+FROM booking b
+JOIN slot s ON s.id = b.slot_id
+WHERE b.status = 'pending'
+  AND (
+    s.day < ?
+    OR (s.day = ? AND s.hour < ?)
+    OR (? AND s.day = ? AND s.hour = ?
+        AND b.created_at <= datetime('now', '-15 minutes'))
+  )
+"""
+
+
 def expire_stale_pending(db, clock=None, in_tx: bool = False) -> int:
     """Allow 15 minutes from slot start or a later promotion, bounded by slot end."""
     clock = now_clock(with_minute=True) if clock is None else clock
     today_str, current_hour = clock[:2]
     grace_elapsed = len(clock) == 3 and clock[2] >= 15
-    stale = db.execute(
-        """
-        SELECT b.id, b.slot_id, b.seat_id, s.day, s.hour
-        FROM booking b
-        JOIN slot s ON s.id = b.slot_id
-        WHERE b.status = 'pending'
-          AND (
-            s.day < ?
-            OR (s.day = ? AND s.hour < ?)
-            OR (? AND s.day = ? AND s.hour = ?
-                AND b.created_at <= datetime('now', '-15 minutes'))
-          )
-        """,
-        (today_str, today_str, current_hour, grace_elapsed, today_str, current_hour),
-    ).fetchall()
+    stale = db.execute(PENDING_EXPIRY, (
+        today_str, today_str, current_hour, grace_elapsed, today_str, current_hour,
+    )).fetchall()
     if not stale:
         return 0
 

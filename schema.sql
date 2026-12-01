@@ -91,6 +91,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS waitlist_pending_student
 -- Query performance indexes
 CREATE INDEX IF NOT EXISTS room_seats_active ON room(is_active, seats, id);
 CREATE INDEX IF NOT EXISTS seat_room ON seat(room_id, seat_no);
+CREATE INDEX IF NOT EXISTS booking_pending_expiry
+  ON booking(slot_id, created_at) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS booking_student_status ON booking(student_id, status, id DESC);
 CREATE INDEX IF NOT EXISTS booking_member_student ON booking_member(student_id, status, booking_id DESC);
 CREATE INDEX IF NOT EXISTS waitlist_fifo ON waitlist(slot_id, id) WHERE status = 'waiting';
