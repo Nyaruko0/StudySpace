@@ -112,7 +112,9 @@ function drawRoomPlan(room) {
         b.setAttribute('aria-pressed', String(s.seat_no === selectedSeatNo));
         b.onclick = () => {
           selectedSeatNo = s.seat_no;
+          const retainFocus = document.activeElement === b;
           drawRoomPlan(room);
+          if (retainFocus) actBox.querySelector('.seat-pill[aria-pressed="true"]')?.focus();
         };
         pills.append(b);
       }
@@ -248,12 +250,12 @@ function renderFloorplan(container, data) {
 
   const grid = document.createElement('div');
   grid.className = 'map-grid';
-  const toDraw = [];
 
   for (const r of data.rooms) {
     const tile = document.createElement('button');
     tile.type = 'button';
     tile.className = 'room-tile' + (selectedRoom && selectedRoom.room_id === r.room_id ? ' selected' : '');
+    tile.setAttribute('aria-pressed', String(selectedRoom.room_id === r.room_id));
     const head = document.createElement('div');
     head.className = 'room-tile-head';
     const nameEl = document.createElement('span');
@@ -284,6 +286,7 @@ function renderFloorplan(container, data) {
     head.append(nameEl, stateEl);
 
     const cv = document.createElement('canvas');
+    cv.setAttribute('aria-hidden', 'true');
     const metaEl = document.createElement('div');
     metaEl.className = 'room-tile-meta';
     metaEl.textContent = r.zone + ' · ' + (r.room_type === 'quiet' ? 'quiet · per seat' : 'group · ' + r.seats + ' seats');
@@ -292,16 +295,15 @@ function renderFloorplan(container, data) {
     tile.onclick = () => {
       selectedRoom = r;
       selectedSeatNo = null;
-      for (const el of grid.querySelectorAll('.room-tile')) el.classList.remove('selected');
-      tile.classList.add('selected');
+      for (const el of grid.querySelectorAll('.room-tile')) {
+        el.classList.toggle('selected', el === tile);
+        el.setAttribute('aria-pressed', String(el === tile));
+      }
       drawRoomPlan(r);
     };
     grid.append(tile);
-    toDraw.push([cv, r]);
+    observeCanvas(cv, () => drawSeatsCanvas(cv, r, 96, true));
   }
   container.append(grid);
 
-  requestAnimationFrame(() => {
-    for (const [cv, r] of toDraw) drawSeatsCanvas(cv, r, 96, true, null);
-  });
 }

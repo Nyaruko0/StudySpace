@@ -1,5 +1,35 @@
 /* High-DPI Canvas renderers for room floor plans, auth blueprint, and analytics charts. */
 
+// Redraw only when a visible canvas changes width or pixel density.
+const canvasRenderers = new Map();
+function repaintCanvas(canvas) {
+  const renderer = canvasRenderers.get(canvas);
+  const width = canvas.clientWidth;
+  const density = window.devicePixelRatio || 1;
+  if (!renderer || !width || (width === renderer.width && density === renderer.density)) return;
+  Object.assign(renderer, { width, density });
+  renderer.draw();
+}
+
+const canvasObserver = new ResizeObserver(entries => {
+  for (const { target } of entries) repaintCanvas(target);
+});
+window.addEventListener('resize', () => {
+  for (const canvas of canvasRenderers.keys()) repaintCanvas(canvas);
+});
+
+function observeCanvas(canvas, draw) {
+  canvasRenderers.set(canvas, { draw });
+  canvasObserver.observe(canvas);
+}
+
+function releaseCanvases(container) {
+  for (const canvas of container.querySelectorAll('canvas')) {
+    canvasObserver.unobserve(canvas);
+    canvasRenderers.delete(canvas);
+  }
+}
+
 function seatPalette(st, isSelected = false) {
   if (isSelected) return { fill: '#171717', stroke: '#171717', deskFill: '#e5e5e5', deskStroke: '#171717', dot: '#ffffff' };
   if (st === 'yours') return { fill: '#166534', stroke: '#14532d', deskFill: '#dcfce7', deskStroke: '#166534', dot: '#ffffff' };
@@ -12,7 +42,13 @@ function seatPalette(st, isSelected = false) {
 function drawSeatsCanvas(canvas, room, heightPx, compact = false, activeSeatNo = null) {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth || (compact ? 160 : 320);
-  const h = heightPx;
+  const quiet = room?.room_type === 'quiet';
+  const seats = Number(room?.seats) || 4;
+  const cols = Math.min(8, Math.max(1, Math.floor((w - 44) / (compact ? 15 : 45))),
+    Math.ceil(seats / 2));
+  const rowsCount = Math.ceil(seats / cols);
+  const h = quiet && !compact ? Math.max(heightPx, 60 + rowsCount * 42) : heightPx;
+  canvas.style.height = (h + 2 * canvas.clientTop) + 'px';
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const ctx = canvas.getContext('2d');
@@ -97,8 +133,8 @@ function drawSeatsCanvas(canvas, room, heightPx, compact = false, activeSeatNo =
     }
   }
 
-  const drawChair = (cx, cy, angle, pal) => {
-    const s = compact ? 0.62 : 1;
+  const drawChair = (cx, cy, angle, pal, scale = 1) => {
+    const s = (compact ? 0.62 : 1) * scale;
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
@@ -120,13 +156,10 @@ function drawSeatsCanvas(canvas, room, heightPx, compact = false, activeSeatNo =
     ctx.restore();
   };
 
-  const seats = Number(room.seats) || 4;
   if (isQuiet) {
     const seatStates = room.seat_states && room.seat_states.length
       ? room.seat_states
       : Array.from({ length: seats }, (_, i) => ({ seat_no: i + 1, state }));
-    const cols = Math.min(5, Math.ceil(seats / 2));
-    const rowsCount = Math.ceil(seats / cols);
     const marginX = compact ? 8 : 16;
     const marginY = compact ? 8 : 18;
     const cellW = (rw - marginX * 2) / cols;
@@ -140,7 +173,7 @@ function drawSeatsCanvas(canvas, room, heightPx, compact = false, activeSeatNo =
         const dx = padX + marginX + c * cellW;
         const dy = padY + marginY + r * cellH;
         const dw = Math.min(compact ? 22 : 42, cellW - (compact ? 4 : 10));
-        const dh = compact ? 10 : 20;
+        const dh = compact ? Math.min(10, cellH * 0.52) : 20;
 
         ctx.fillStyle = pal.deskFill;
         ctx.strokeStyle = pal.deskStroke;
@@ -159,7 +192,8 @@ function drawSeatsCanvas(canvas, room, heightPx, compact = false, activeSeatNo =
             x: dx - 3, y: dy - 3, w: dw + 6, h: dh + 22
           });
         }
-        drawChair(dx + dw / 2, dy + dh + (compact ? 6 : 10), Math.PI, pal);
+        drawChair(dx + dw / 2, dy + dh + (compact ? Math.min(6, cellH * 0.3) : 10),
+          Math.PI, pal, compact ? Math.min(1, cellH / 18) : 1);
         idx++;
       }
     }
@@ -198,13 +232,13 @@ function drawSeatsCanvas(canvas, room, heightPx, compact = false, activeSeatNo =
       for (let i = 0; i < topCount; i++) {
         const cx = tx + ((i + 0.5) / topCount) * tw;
         const cPal = (partySize > 0 && chairIndex >= partySize) ? emptyGroupPal : pal;
-        drawChair(cx, ty - chairOffset, 0, cPal);
+        drawChair(cx, ty - chairOffset, 0, cPal, Math.min(1, tw / (topCount * 14)));
         chairIndex++;
       }
       for (let i = 0; i < botCount; i++) {
         const cx = tx + ((i + 0.5) / botCount) * tw;
         const cPal = (partySize > 0 && chairIndex >= partySize) ? emptyGroupPal : pal;
-        drawChair(cx, ty + th + chairOffset, Math.PI, cPal);
+        drawChair(cx, ty + th + chairOffset, Math.PI, cPal, Math.min(1, tw / (botCount * 14)));
         chairIndex++;
       }
     }
@@ -216,7 +250,7 @@ function drawRoomBarChart(canvas, rooms) {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth || 300;
   const h = Math.max(180, rooms.length * 24 + 28);
-  canvas.style.height = h + 'px';
+  canvas.style.height = (h + 2 * canvas.clientTop) + 'px';
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const ctx = canvas.getContext('2d');
@@ -248,7 +282,7 @@ function drawHourlyChart(canvas, hours) {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth || 300;
   const h = 196;
-  canvas.style.height = h + 'px';
+  canvas.style.height = (h + 2 * canvas.clientTop) + 'px';
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const ctx = canvas.getContext('2d');

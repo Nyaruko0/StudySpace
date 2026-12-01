@@ -275,8 +275,6 @@ function renderAnalytics(container, data) {
   wrap1.append(t1);
   container.append(wrap1);
 
-  requestAnimationFrame(() => {
-    drawRoomBarChart(cv1, data.rooms);
-    drawHourlyChart(cv2, data.hours);
-  });
+  observeCanvas(cv1, () => drawRoomBarChart(cv1, data.rooms));
+  observeCanvas(cv2, () => drawHourlyChart(cv2, data.hours));
 }

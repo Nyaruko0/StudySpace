@@ -16,7 +16,7 @@ let currentUser = null;
 let authMode = 'login';
 let view = 'floorplan';
 let selectedHour = 10;
-let requestId = 0;
+let refreshController = null;
 let selectedRoom = null;
 let selectedSeatNo = null;
 let detailHitboxes = [];
@@ -50,8 +50,8 @@ function fmtHour(hour, span = 1) {
   return start + ' - ' + end;
 }
 
-async function api(url, method = 'GET', body = null) {
-  const opts = { method, headers: {}, credentials: 'same-origin' };
+async function api(url, method = 'GET', body = null, signal) {
+  const opts = { method, signal, headers: {}, credentials: 'same-origin' };
   if (body !== null) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -63,6 +63,7 @@ async function api(url, method = 'GET', body = null) {
   } catch {
     data = { error: 'Unexpected server response.' };
   }
+  signal?.throwIfAborted();
   if (res.status === 401 && !url.startsWith('/api/auth/')) {
     showAuth('Session expired. Please sign in again.');
     throw new Error(data.error || 'Please sign in.');
@@ -101,7 +102,10 @@ function makeButton(label, primary, handler) {
 
 async function refresh() {
   if (!currentUser) return;
-  const id = ++requestId;
+  refreshController?.abort();
+  const controller = new AbortController();
+  refreshController = controller;
+  const { signal } = controller;
   const isAdmin = currentUser.role === 'admin';
   adminTab.classList.toggle('hidden', !isAdmin);
   if (view === 'admin' && !isAdmin) {
@@ -134,13 +138,14 @@ async function refresh() {
         ? '/api/floorplan?' + fpParams
         : '/api/' + view + '?' + params;
     const [mainData, history] = await Promise.all([
-      api(endpoint),
-      api('/api/bookings')
+      api(endpoint, 'GET', null, signal),
+      api('/api/bookings', 'GET', null, signal)
     ]);
-    if (id !== requestId) return;
+    if (signal.aborted) return;
 
     const heading = $('#viewHeading');
     const content = $('#content');
+    releaseCanvases(content);
     if (view === 'floorplan') {
       heading.textContent = 'Live floor map · ' + mainData.day + ' · ' + fmtHour(mainData.hour, 1);
       renderFloorplan(content, mainData);
@@ -159,7 +164,10 @@ async function refresh() {
     }
     renderList($('#bookings'), history, 'history');
   } catch (err) {
-    if (id === requestId) setStatus(err.message, true);
+    if (!signal.aborted) setStatus(err.message, true);
+  } finally {
+    controller.abort();
+    if (refreshController === controller) refreshController = null;
   }
 }
 
@@ -170,6 +178,8 @@ function syncNav() {
 }
 
 function showAuth(errorMsg = '') {
+  refreshController?.abort();
+  releaseCanvases($('#content'));
   currentUser = null;
   selectedRoom = null;
   selectedSeatNo = null;
@@ -180,7 +190,6 @@ function showAuth(errorMsg = '') {
   authSection.classList.remove('hidden');
   appSection.classList.add('hidden');
   $('#authError').textContent = errorMsg;
-  requestAnimationFrame(drawAuthBlueprint);
 }
 
 function showApp(user) {
@@ -222,11 +231,17 @@ function applySessionMeta(res) {
   if (typeof res.daily_quota === 'number') dailyQuota = res.daily_quota;
 }
 
-$('#floorCanvas').onclick = e => {
+const floorCanvas = $('#floorCanvas');
+observeCanvas(floorCanvas, () => {
+  detailHitboxes = drawSeatsCanvas(floorCanvas, selectedRoom, 216, false, selectedSeatNo);
+});
+observeCanvas($('#authBlueprint'), drawAuthBlueprint);
+
+floorCanvas.onclick = e => {
   if (!selectedRoom || selectedRoom.room_type !== 'quiet' || !detailHitboxes.length) return;
   const rect = e.target.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
+  const x = e.clientX - rect.left - floorCanvas.clientLeft;
+  const y = e.clientY - rect.top - floorCanvas.clientTop;
   const hit = detailHitboxes.find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
   if (!hit || hit.state !== 'available') return;
   const span = Number(hoursEl.value);
