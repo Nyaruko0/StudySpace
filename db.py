@@ -103,10 +103,11 @@ ORDER BY s.hour, r.name
 """
 
 
-def now_clock():
-    """Return current (iso_date, current_hour) for expiration and check-in windows."""
+def now_clock(*, with_minute=False):
+    """Return the local date and hour, optionally including the minute."""
     current = datetime.now()
-    return current.date().isoformat(), current.hour
+    clock = (current.date().isoformat(), current.hour)
+    return (*clock, current.minute) if with_minute else clock
 
 
 def min_group_party(seats: int) -> int:

@@ -143,7 +143,7 @@ function drawRoomPlan(room) {
     box.className = 'co-booker-box';
     const lbl = document.createElement('label');
     lbl.className = 'field';
-    lbl.textContent = `Co-booker IDs (need ${reqMates}+ peers for ${minParty}/${room.seats} min party)`;
+    lbl.textContent = `Co-booker IDs (${reqMates} to ${room.seats - 1} peers)`;
     const inp = document.createElement('input');
     inp.type = 'text';
     inp.id = 'coBookerInput';
@@ -166,7 +166,7 @@ function drawRoomPlan(room) {
       box.className = 'co-booker-box';
       const lbl = document.createElement('label');
       lbl.className = 'field';
-      lbl.textContent = `Waitlist co-booker IDs (need ${reqMates}+ peers for ${minParty}/${room.seats})`;
+      lbl.textContent = `Waitlist co-booker IDs (${reqMates} to ${room.seats - 1} peers)`;
       const inp = document.createElement('input');
       inp.type = 'text';
       inp.id = 'waitlistCoBookerInput';

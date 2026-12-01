@@ -20,10 +20,11 @@ from waitlist_service import (
 
 def mutate(db, action, item, actor, hours=1, seat_no=None, co_bookers=None, clock=None):
     """Execute a transactional write operation with BEGIN IMMEDIATE."""
-    today_str, current_hour = now_clock() if clock is None else clock
     student_id = actor["id"]
     db.execute("BEGIN IMMEDIATE")
-    expire_stale_pending(db, clock=(today_str, current_hour), in_tx=True)
+    clock = now_clock(with_minute=True) if clock is None else clock
+    today_str, current_hour = clock[:2]
+    expire_stale_pending(db, clock=clock, in_tx=True)
 
     if action == "withdraw":
         changed = db.execute(

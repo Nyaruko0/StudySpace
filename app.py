@@ -118,7 +118,8 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             params = parse_qs(url.query)
-            today_str, current_hour = now_clock()
+            clock = now_clock(with_minute=True)
+            today_str, current_hour = clock[:2]
             with closing(connect()) as db:
                 actor = authenticate_token(db, self.session_token())
                 if actor is None:
@@ -127,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == "/api/auth/me":
                     return self.respond(200, _auth_payload(actor, today_str, current_hour))
 
-                expire_stale_pending(db, clock=(today_str, current_hour))
+                expire_stale_pending(db, clock=clock)
 
                 if url.path == "/api/floorplan":
                     day, seats, hours, room_type, wb, disp, hour = parse_room_filters(params, today_str, with_hour=True)

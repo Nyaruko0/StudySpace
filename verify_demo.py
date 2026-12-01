@@ -195,11 +195,16 @@ with TemporaryDirectory() as directory:
             assert res["changed"] == 1
 
         # Group booking at 13:00 (Juniper 6 seats -> 3 members, invite 3 peers -> activates as soon as 2 confirm!)
+        too_many = {"co_bookers": [f"S20260{i:02d}" for i in range(4, 10)]}
+        assert c3.call(f"reserve/{s_g2_13}", "POST", too_many)[0] == 409
         st, grp3 = c3.call(f"reserve/{s_g2_13}", "POST", {"co_bookers": ["S2026004", "S2026005", "S2026006"]})
         g3_bid = grp3["booking_ids"][0]
         assert c4.call(f"invitations/{g3_bid}/confirm", "POST")[1]["activated"] is False
         assert c5.call(f"invitations/{g3_bid}/confirm", "POST")[1]["activated"] is True  # 3/6 reached -> active immediately!
         # c7 joins waitlist with valid co-bookers (c8, c9)
+        assert c7.call(f"waitlist/{s_g2_13}", "POST", {
+            "co_bookers": [f"S20260{i:02d}" for i in (1, 2, 3, 4, 5, 6)],
+        })[0] == 409
         assert c7.call(f"waitlist/{s_g2_13}", "POST", {"co_bookers": ["S2026008", "S2026009"]})[0] == 200
         # Inject failure during no_show promotion -> atomic rollback keeps g3_bid active
         with closing(app.connect()) as db:
@@ -237,13 +242,15 @@ with TemporaryDirectory() as directory:
                 (promoted_bid,),
             )
             db.commit()
-            assert app.expire_stale_pending(db, clock=(tomorrow, 13)) == 1
+            assert app.expire_stale_pending(db, clock=(tomorrow, 13, 14)) == 0
+            assert app.expire_stale_pending(db, clock=(tomorrow, 13, 15)) == 1
             assert db.execute("SELECT status FROM booking WHERE id = ?", (promoted_bid,)).fetchone()[0] == "cancelled"
             next_row = db.execute(
                 "SELECT id, student_id, status FROM booking WHERE slot_id = ? AND status = 'pending'",
                 (s_g2_13,),
             ).fetchone()
             assert next_row is not None and next_row["student_id"] == 10
+            assert app.expire_stale_pending(db, clock=(tomorrow, 13, 16)) == 0
             # Peers can confirm this fresh in-progress promotion within grace window
             c11_id = db.execute("SELECT id FROM student WHERE student_no = 'S2026011'").fetchone()["id"]
             c12_id = db.execute("SELECT id FROM student WHERE student_no = 'S2026012'").fetchone()["id"]
